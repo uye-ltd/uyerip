@@ -11,6 +11,11 @@ The pages below are generated from public objects in `src/uyerip/`.
 | `uyerip.cli.context` | Share settings, console, and output format with commands |
 | `uyerip.cli.errors` | Report service errors and set exit codes |
 | `uyerip.services.errors` | Define expected use-case failures |
+| `uyerip.services.models` | Define domain models: items, streams, jobs, outcomes, reports |
+| `uyerip.services.refs` | Parse Tidal URLs and `kind:id` references |
+| `uyerip.services.naming` | Render and sanitize file and folder names |
+| `uyerip.services.jobs` | Define download options, requests, and progress events |
+| `uyerip.services.ports` | Define the interfaces adapters and interfaces implement |
 | `uyerip.config.settings` | Define and load application settings |
 | `uyerip.utils.console` | Configure and share the Rich console |
 | `uyerip.utils.log` | Configure console and file logging |

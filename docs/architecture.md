@@ -4,7 +4,7 @@ Commands are thin: they read input, call a use case through the runtime, and ren
 
 | Layer | Location | Responsibility | May import |
 | --- | --- | --- | --- |
-| Services | `uyerip/services/` | Use cases, their result types, and `ServiceError` subclasses | Services and the standard library |
+| Services | `uyerip/services/` | Domain models, ports (Protocols), use cases, and `ServiceError` subclasses | Services and the standard library |
 | Adapters | `uyerip/adapters/` | Implementations of service ports: Tidal API, files, tagging, SQLite, ffmpeg | Services, utilities, configuration, and third-party libraries |
 | Runtime | `uyerip/runtime/` | Composition root shared by all interfaces: settings, adapters, use cases | Adapters, services, utilities, configuration |
 | CLI | `uyerip/cli/` | Typer apps, options, `AppContext`, error reporting, output | All layers |
@@ -46,6 +46,12 @@ The root app uses `ServiceErrorGroup` (`cli/errors.py`). It catches `ServiceErro
 | --- | --- |
 | `ServiceError` | 1 |
 | `InvalidInputError` | 2, the same as Click usage errors |
+| `DownloadIncompleteError` (some tracks failed) | 3 |
+| `AuthRequiredError` | 4 |
+| `TidalApiError` | 5 |
+| `ToolMissingError` (ffmpeg) | 6 |
+
+`NotFoundError` and `NotStreamableError` (exit code 1) are per-track errors: the download use case records them as a failed `TrackOutcome` and continues the run.
 
 Add a subclass with its own `exit_code` for each new kind of expected failure. Unexpected exceptions are not caught and keep their traceback. `ServiceErrorGroup` also logs the error with its traceback to the log file only (`extra=FILE_ONLY`), so the message appears on the console once.
 

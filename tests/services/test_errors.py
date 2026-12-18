@@ -1,0 +1,30 @@
+import pytest
+
+from uyerip.services.errors import (
+    AuthRequiredError,
+    DownloadIncompleteError,
+    InvalidInputError,
+    NotFoundError,
+    NotStreamableError,
+    ServiceError,
+    TidalApiError,
+    ToolMissingError,
+)
+
+
+@pytest.mark.parametrize(
+    ("error", "exit_code"),
+    [
+        (ServiceError, 1),
+        (InvalidInputError, 2),
+        (DownloadIncompleteError, 3),
+        (AuthRequiredError, 4),
+        (TidalApiError, 5),
+        (ToolMissingError, 6),
+        (NotFoundError, 1),
+        (NotStreamableError, 1),
+    ],
+)
+def test_exit_codes(error: type[ServiceError], exit_code: int) -> None:
+    assert issubclass(error, ServiceError)
+    assert error.exit_code == exit_code
