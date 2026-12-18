@@ -69,7 +69,7 @@ jobs:
           uv run --isolated --no-project --with "$wheel" python -c \
             "import uyerip; assert 'site-packages' in uyerip.__file__"
           uv run --isolated --no-project --with "$wheel" uyerip --version
-          uv run --isolated --no-project --with "$wheel" uyerip command example-command hello
+          uv run --isolated --no-project --with "$wheel" uyerip --output-format json config show
       - run: uv run --no-sync properdocs build --strict
       - run: uv run --no-sync poe audit
       - uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
