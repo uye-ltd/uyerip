@@ -123,6 +123,11 @@ disallow_any_unimported = true
 warn_unused_ignores = true
 plugins = ["pydantic.mypy"]
 
+# mutagen annotates only part of its API; calls to its untyped methods are confined to this module.
+[[tool.mypy.overrides]]
+module = ["uyerip.adapters.tagging", "tests.adapters.test_tagging"]
+disallow_untyped_calls = false
+
 [tool.pydantic-mypy]
 init_forbid_extra = true
 init_typed = true
@@ -272,7 +277,7 @@ exhaustive = true
 name = "Adapter modules layers"
 type = "layers"
 containers = ["uyerip.adapters"]
-layers = ["tidal | session_store"]
+layers = ["fetch | artwork | tagging | ledger | ffmpeg | lyrics", "transfer | files", "tidal | session_store"]
 exhaustive = true
 
 [[tool.importlinter.contracts]]

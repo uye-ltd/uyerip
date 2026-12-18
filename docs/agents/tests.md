@@ -12,3 +12,5 @@
 - Typer renders help and errors with Rich ANSI styling; compare `Text.from_ansi(result.output).plain` (from `rich.text`) instead of raw output when asserting option names or rendered messages.
 - pytest-asyncio runs in `auto` mode: `async def` tests and fixtures need no marker.
 - Adapter tests use `httpx.MockTransport` and hand-written, sanitized JSON in `tests/fixtures/` (fake IDs and tokens only). `tests/adapters/tidal/conftest.py` provides `load_fixture`, `make_http`, and `make_api`.
+- Audio fixtures (0.1 s of silence: FLAC, M4A, MP3, Opus, Vorbis) are in `tests/fixtures/audio/`; copy them to `tmp_path` with the `audio_copy` fixture before writing tags. `make_tags` in `tests/adapters/conftest.py` builds a populated `TrackTags`.
+- ffmpeg is optional for the suite: conversion arguments and process handling are tested with a fake `spawn`, and tests that run the real program use `@pytest.mark.skipif(shutil.which("ffmpeg") is None, reason=...)` instead of failing in `pytest_configure`, so coverage does not depend on it.

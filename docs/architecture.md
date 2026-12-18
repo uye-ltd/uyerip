@@ -50,6 +50,8 @@ The root app uses `ServiceErrorGroup` (`cli/errors.py`). It catches `ServiceErro
 | `AuthRequiredError` | 4 |
 | `TidalApiError` | 5 |
 | `ToolMissingError` (ffmpeg) | 6 |
+| `MediaError` (tagging or conversion failed) | 7 |
+| `StorageError` (history database) | 8 |
 
 `NotFoundError` and `NotStreamableError` (exit code 1) are per-track errors: the download use case records them as a failed `TrackOutcome` and continues the run.
 

@@ -44,3 +44,15 @@ class NotFoundError(ServiceError):
 
 class NotStreamableError(ServiceError):
     """A track has no stream at any allowed quality; recorded as a failed track."""
+
+
+class MediaError(ServiceError):
+    """An audio file cannot be tagged or converted."""
+
+    exit_code = 7
+
+
+class StorageError(ServiceError):
+    """The download history database cannot be opened or is incompatible."""
+
+    exit_code = 8

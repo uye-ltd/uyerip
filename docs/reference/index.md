@@ -17,6 +17,14 @@ The pages below are generated from public objects in `src/uyerip/`.
 | `uyerip.services.jobs` | Define download options, requests, and progress events |
 | `uyerip.services.ports` | Define the interfaces adapters and interfaces implement |
 | `uyerip.adapters.session_store` | Store the Tidal session in a private JSON file with a lock |
+| `uyerip.adapters.files` | Write files atomically and remove files |
+| `uyerip.adapters.transfer` | Retry transient download failures with backoff |
+| `uyerip.adapters.fetch` | Download and decrypt audio streams to a `.part` file |
+| `uyerip.adapters.artwork` | Download, resize, and save cover art |
+| `uyerip.adapters.tagging` | Write tags and covers into FLAC, MP4, MP3, and Ogg files |
+| `uyerip.adapters.lyrics` | Write `.lrc` sidecars |
+| `uyerip.adapters.ledger` | Store download history and failures in SQLite |
+| `uyerip.adapters.ffmpeg` | Convert audio files with ffmpeg and verify the output |
 | `uyerip.adapters.tidal.http` | Send Tidal API requests with retries, rate limiting, and token refresh |
 | `uyerip.adapters.tidal.limiter` | Limit the request rate with a token bucket |
 | `uyerip.adapters.tidal.schemas` | Validate Tidal responses and map them to domain models |
