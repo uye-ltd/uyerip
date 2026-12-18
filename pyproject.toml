@@ -1,7 +1,7 @@
 # PROJECT ----------------------------------------------------------------------
 [project]
 name = "uyerip"
-version = "0.5.0"
+version = "0.1.0"
 description = "Download music from Tidal"
 authors = [
     { name = "Igor Lashkov", email = "rwrotson@yandex.ru" },
@@ -37,9 +37,9 @@ dependencies = [
 ]
 
 [project.urls]
-Repository = "https://github.com/rwrotson/uyerip"
-Documentation = "https://rwrotson.github.io/uyerip"
-Changelog = "https://github.com/rwrotson/uyerip/blob/main/CHANGELOG.md"
+Repository = "https://github.com/uye-ltd/uyerip"
+Documentation = "https://uye-ltd.github.io/uyerip"
+Changelog = "https://github.com/uye-ltd/uyerip/blob/main/CHANGELOG.md"
 
 [project.scripts]
 uyerip = "uyerip.main:main"

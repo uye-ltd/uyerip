@@ -1,8 +1,8 @@
 site_name: uyerip
-site_url: https://rwrotson.github.io/uyerip/
+site_url: https://uye-ltd.github.io/uyerip/
 site_description: Download music from Tidal
-repo_url: https://github.com/rwrotson/uyerip
-repo_name: rwrotson/uyerip
+repo_url: https://github.com/uye-ltd/uyerip
+repo_name: uye-ltd/uyerip
 edit_uri: edit/main/docs/
 
 exclude_docs: |
