@@ -50,7 +50,9 @@ lines = [
     "# Configuration",
     "",
     f"This page is generated from `uyerip.config.Settings`. Values are read from `{PREFIX}*` "
-    "environment variables and `.env` in the working directory; the process environment wins. "
+    "environment variables, `.env` in the working directory, and a TOML file (`config.toml` in the "
+    "user config directory, or the path in `UYERIP_CONFIG_FILE`); priority is environment, `.env`, "
+    "TOML, defaults. In TOML, use one table per section. "
     f"Nested sections use `__`, for example `{PREFIX}LOG__LEVEL`. Empty values use the default.",
 ]
 

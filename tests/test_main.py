@@ -19,7 +19,8 @@ def test_main_calls_startup_sequence() -> None:
 
 
 def test_no_app_variables_leak_into_tests() -> None:
-    assert not [name for name in os.environ if name.startswith("UYERIP_")]
+    leaked = [name for name in os.environ if name.startswith("UYERIP_")]
+    assert leaked == ["UYERIP_CONFIG_FILE"]  # pinned to a missing file by the autouse fixture
 
 
 def test_main_rejects_invalid_configuration(

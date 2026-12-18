@@ -1,3 +1,33 @@
-from .settings import ConsoleSettings, LogSettings, Settings, load_settings
+from .settings import (
+    ArtistSettings,
+    ArtworkSettings,
+    ConsoleSettings,
+    ConversionSettings,
+    DatabaseSettings,
+    DownloadSettings,
+    LogSettings,
+    MetadataSettings,
+    NamingSettings,
+    PlaylistSettings,
+    Settings,
+    TidalSettings,
+    config_file_path,
+    load_settings,
+)
 
-__all__ = ["ConsoleSettings", "LogSettings", "Settings", "load_settings"]
+__all__ = [
+    "ArtistSettings",
+    "ArtworkSettings",
+    "ConsoleSettings",
+    "ConversionSettings",
+    "DatabaseSettings",
+    "DownloadSettings",
+    "LogSettings",
+    "MetadataSettings",
+    "NamingSettings",
+    "PlaylistSettings",
+    "Settings",
+    "TidalSettings",
+    "config_file_path",
+    "load_settings",
+]

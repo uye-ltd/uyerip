@@ -25,6 +25,7 @@ def isolated_environment(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Non
     for name in list(os.environ):
         if name.startswith("UYERIP_"):
             monkeypatch.delenv(name)
+    monkeypatch.setenv("UYERIP_CONFIG_FILE", str(tmp_path / "missing-config.toml"))
     monkeypatch.chdir(tmp_path)
 
 
