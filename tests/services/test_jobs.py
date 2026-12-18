@@ -95,9 +95,8 @@ def test_codecs_and_defaults_match_config() -> None:
     assert (defaults.codec, defaults.mode) == (conversion.codec, conversion.mode)
     assert defaults.lossy_bitrate == conversion.lossy_bitrate
     assert ArtworkOptions() == ArtworkOptions(**config.ArtworkSettings().model_dump())
-    assert MetadataOptions() == MetadataOptions(
-        **config.MetadataSettings().model_dump() | {"exclude_tags": ()}
-    )
+    metadata: dict[str, Any] = config.MetadataSettings().model_dump() | {"exclude_tags": ()}
+    assert MetadataOptions() == MetadataOptions(**metadata)
     assert ArtistOptions() == ArtistOptions(**config.ArtistSettings().model_dump())
     assert DownloadOptions().max_concurrent == config.DownloadSettings().max_concurrent
 

@@ -41,7 +41,11 @@ def test_track_mapping(load_fixture: Load) -> None:
 
 
 def test_track_falls_back_to_single_artist(load_fixture: Load) -> None:
-    data = load_fixture("track") | {"artists": [], "streamReady": False, "isrc": None}
+    data: dict[str, Any] = load_fixture("track") | {
+        "artists": [],
+        "streamReady": False,
+        "isrc": None,
+    }
 
     track = to_track(TrackModel.model_validate(data))
 
@@ -75,7 +79,7 @@ def test_album_with_nulls(load_fixture: Load) -> None:
 
 
 def test_unknown_album_type_is_album(load_fixture: Load) -> None:
-    data = load_fixture("album") | {"type": "BOXSET", "artists": [], "artist": None}
+    data: dict[str, Any] = load_fixture("album") | {"type": "BOXSET", "artists": [], "artist": None}
 
     album = to_album(AlbumModel.model_validate(data))
 
