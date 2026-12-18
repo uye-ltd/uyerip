@@ -1,8 +1,8 @@
 import pytest
 from rich.console import Console
 
-from cli_app.config import ConsoleSettings
-from cli_app.utils.console import build_console, get_console
+from uyerip.config import ConsoleSettings
+from uyerip.utils.console import build_console, configure_console, get_console
 
 
 def test_build_console_applies_settings() -> None:
@@ -25,6 +25,23 @@ def test_get_console_is_cached() -> None:
     assert get_console() is get_console()
 
 
-def test_get_console_reads_environment(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setenv("CLI_APP_CONSOLE__WIDTH", "77")
+def test_get_console_ignores_environment_without_configure(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("UYERIP_CONSOLE__WIDTH", "77")
+    assert get_console().width != 77
+
+
+def test_configure_console_sets_shared_console() -> None:
+    configure_console(ConsoleSettings(width=77))
     assert get_console().width == 77
+    assert get_console() is get_console()
+
+
+def test_build_console_writes_to_stderr_when_asked(capsys: pytest.CaptureFixture[str]) -> None:
+    build_console(ConsoleSettings(), stderr=True).print("diagnostic")
+    build_console(ConsoleSettings()).print("result")
+
+    captured = capsys.readouterr()
+    assert captured.err.strip() == "diagnostic"
+    assert captured.out.strip() == "result"

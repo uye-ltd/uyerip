@@ -1,34 +1,40 @@
 # Architecture
 
-Commands are thin adapters: they read input, call a use case, and render its result. Use cases do not know about Typer, Rich, or configuration.
+Commands are thin: they read input, call a use case through the runtime, and render its result. Use cases do not know about Typer, Rich, or configuration. The core (services, adapters, runtime) is independent of the CLI, so another interface, such as a queue worker (for example RabbitMQ), can sit next to `cli` and reuse it. No such interface exists yet.
 
 | Layer | Location | Responsibility | May import |
 | --- | --- | --- | --- |
-| Services | `cli_app/services/` | Use cases, their result types, and `ServiceError` subclasses | Services and the standard library |
-| CLI | `cli_app/cli/` | Typer apps, options, `AppContext`, error reporting, output | All layers |
-| Configuration | `cli_app/config/` | `Settings` with defaults in code, loaded from `CLI_APP_*` and `.env` | Pydantic and the standard library |
-| Utilities | `cli_app/utils/` | Console, logging, output, stdin, metadata helpers | Configuration and third-party libraries |
-| Entry point | `cli_app/main.py` | Validate configuration, set up logging, run the app | All layers |
+| Services | `uyerip/services/` | Domain models, ports (Protocols), use cases, and `ServiceError` subclasses | Services and the standard library |
+| Adapters | `uyerip/adapters/` | Implementations of service ports: Tidal API, files, tagging, SQLite, ffmpeg | Services, utilities, configuration, and third-party libraries |
+| Runtime | `uyerip/runtime/` | Composition root shared by all interfaces: settings, adapters, use cases | Adapters, services, utilities, configuration |
+| CLI | `uyerip/cli/` | Typer apps, options, `AppContext`, error reporting, output | All layers |
+| Configuration | `uyerip/config/` | `Settings` with defaults in code, loaded from `UYERIP_*` and `.env` | Pydantic and the standard library |
+| Utilities | `uyerip/utils/` | Console, logging, output, stdin, metadata helpers | Configuration and third-party libraries |
+| Entry point | `uyerip/main.py` | Validate configuration, set up logging, run the app | All layers |
 
 ### Rules
 
-- Layers, from top to bottom: entry point, CLI, utilities and services (independent of each other), configuration. A layer may import any layer below it and never one above it.
-- Services import no other layer and none of Typer, Click, Rich, structlog, Pydantic Settings, or platformdirs.
+- Layers, from top to bottom: entry point, CLI, runtime, adapters, utilities and services (independent of each other), configuration. A layer may import any layer below it and never one above it.
+- Services import no other layer and none of Typer, Click, Rich, structlog, Pydantic, Pydantic Settings, platformdirs, httpx, mutagen, Pillow, or cryptography.
+- Runtime imports none of Typer, Click, Rich, or `uyerip.cli`. Adapters also do not import `uyerip.runtime`.
+- A future interface package (for example `workers`) sits beside `cli`, imports the runtime, and never imports `cli`.
 - A module or package whose name starts with `_` is imported only by modules in the same package and its subpackages.
 - Only `load_settings()`, called from `main` and the root callback, reads the environment and `.env`. Other code receives settings as arguments, such as `setup_logging(settings.log)`.
 - Every package with more than one module has an exhaustive `layers` contract: a new module must be added to it.
 - Packages installed only as transitive dependencies are not imported directly.
-- Scripts in `docs/` import only the modules they document, such as `cli_app.config.settings`.
+- Scripts in `docs/` import only the modules they document, such as `uyerip.config.settings`.
 
 import-linter checks the layers (exhaustively per package), the third-party packages of each layer, and direct imports of transitive dependencies with `uv run poe lint-imports`; the contracts are in `pyproject.toml`. Rules that the contracts do not cover are checked in review.
 
 ## An invocation through the layers
 
-1. `main()` loads `Settings`. Invalid configuration is printed to stderr and exits with code 2. It then configures logging from `settings.log`.
-2. The root callback in `cli/app.py` stores an `AppContext` (settings, console, output format) in `ctx.obj`. Commands read it with `get_app_context(ctx)`.
-3. A command resolves its input (arguments, options, piped stdin) and calls a use case in `services/`.
-4. The use case returns a result or raises a `ServiceError` subclass for an expected failure.
-5. The command renders the result with `render_output()`: JSON on stdout for `--output-format json`, Rich text otherwise.
+1. `main()` loads `Settings`. Invalid configuration is printed to stderr and exits with code 2. It then configures logging from `settings.log` and the console from `settings.console`.
+2. The root callback in `cli/app.py` stores an `AppContext` (settings, console, output format, runtime factory) in `ctx.obj`. Commands read it with `get_app_context(ctx)`.
+3. A command resolves its input (arguments, `-i FILE`, piped stdin) and builds the options with `resolve_options(settings, overrides)`. Input errors end here with exit code 2.
+4. `run_command()` opens `build_runtime(settings)` inside `asyncio.run` and calls the command's `work(runtime, cancel)`. The runtime creates the HTTP client, adapters, session store, and ledger on first use and wires them into the `services` use case; Ctrl-C sets the cancel token.
+5. The use case returns a result or raises a `ServiceError` subclass for an expected failure.
+6. The command renders the result with `render_output()` or `render_run()`: JSON on stdout for `--output-format json`, Rich text otherwise. Progress bars and prompts go to stderr.
+7. For downloads, `require_complete(report)` then turns failed tracks into exit code 3 and a cancelled run into 130.
 
 ## Errors and exit codes
 
@@ -42,12 +48,22 @@ The root app uses `ServiceErrorGroup` (`cli/errors.py`). It catches `ServiceErro
 | --- | --- |
 | `ServiceError` | 1 |
 | `InvalidInputError` | 2, the same as Click usage errors |
+| `DownloadIncompleteError` (some tracks failed) | 3 |
+| `AuthRequiredError` | 4 |
+| `TidalApiError` | 5 |
+| `ToolMissingError` (ffmpeg) | 6 |
+| `MediaError` (tagging or conversion failed) | 7 |
+| `StorageError` (history database) | 8 |
+| `PlaybackDeniedError` (client not allowed to play streams) | 9 |
+| `RunCancelledError` (cancelled by the user) | 130 |
+
+`NotFoundError` and `NotStreamableError` (exit code 1) are per-track errors: the download use case records them as a failed `TrackOutcome` and continues the run. `AssetNotReadyError` (a `NotStreamableError` for Tidal's 401 subStatus 4005) is also per-track and falls back to a lower quality; when it occurs on every quality of a streamable track, the use case raises `PlaybackDeniedError` (a subclass of `AuthRequiredError`) once instead. `AuthRequiredError`, `PlaybackDeniedError`, and `ToolMissingError` abort a run. A cancelled run returns a partial `RunReport` with `cancelled` set; `require_complete(report)` turns it into `RunCancelledError` (130) and failed tracks into `DownloadIncompleteError` (3).
 
 Add a subclass with its own `exit_code` for each new kind of expected failure. Unexpected exceptions are not caught and keep their traceback. `ServiceErrorGroup` also logs the error with its traceback to the log file only (`extra=FILE_ONLY`), so the message appears on the console once.
 
 ## Logging
 
-`cli_app.utils.log.setup_logging()` configures logging for one process:
+`uyerip.utils.log.setup_logging()` configures logging for one process:
 
 1. Without arguments it uses the `LogSettings` defaults; it never reads the environment.
 2. It creates all handlers first; if one fails, the previous configuration stays in place.
@@ -60,7 +76,15 @@ A record logged with `extra=FILE_ONLY` skips the console handler and still reach
 ## Adding a command
 
 - Put the use case and its result type in `services/`. Raise a `ServiceError` subclass instead of calling `typer.Exit`.
-- Add a command in `cli/commands/`: read `AppContext`, call the use case, render the result. Register the group in `cli/app.py`.
-- Test the use case directly in `tests/services/` and the argument parsing, output, and exit codes with `CliRunner` in `tests/cli/`.
+- Expose the use case as a `Runtime` method (`runtime/runtime.py`).
+- Add a command in `cli/commands/`: read `AppContext`, call the runtime through `run_command()`, render the result. Register the command or group in `cli/app.py` and add the module to the command-modules contract in `pyproject.toml`.
+- Test the use case directly in `tests/services/`, the `Runtime` method in `tests/runtime/`, and the argument parsing, output, and exit codes with `CliRunner` and a fake runtime in `tests/cli/`.
 
-`services/example.py` and `cli/commands/command.py` show this split.
+## Future interfaces
+
+A queue worker (for example RabbitMQ) is a new package beside `cli` that imports the runtime and never `cli`; add it to the layer contracts. The ports it needs exist in `services/ports.py`; the broker client itself is not implemented.
+
+- `JobSource`: an async iterator of `JobHandle`s. A handle exposes `request` (a `DownloadRequest`; build it in the adapter with `Runtime.request_from_dict(message_body)`, which raises `InvalidInputError` for a bad payload), `ack()`, and `nack(requeue=...)`.
+- `ReportSink`: `publish(report)` sends the `RunReport` (`report.to_dict()`) to a reply queue.
+- `services.worker.serve(jobs, execute, reports, cancel, clock)` loops over the source: `execute` is `lambda request: runtime.execute(request, sink, cancel)`. It acks completed runs (even with failed tracks) and unreadable requests, requeues transient errors and cancelled runs, and rejects unexpected errors without requeue.
+- The worker owns the `Runtime` (`async with build_runtime(load_settings())`), a `CancelToken` set on SIGTERM, and a `ProgressSink` (a no-op or a logging sink).

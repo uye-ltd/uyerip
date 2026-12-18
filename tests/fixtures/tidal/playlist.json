@@ -1,0 +1,17 @@
+{
+  "uuid": "0F1E2D3C-4B5A-6978-8796-A5B4C3D2E1F0",
+  "title": "Example Playlist",
+  "numberOfTracks": 150,
+  "numberOfVideos": 1,
+  "creator": {"id": 1001, "name": "listener"},
+  "description": "Songs for testing",
+  "duration": 36000,
+  "lastUpdated": "2026-01-01T00:00:00.000+0000",
+  "created": "2025-01-01T00:00:00.000+0000",
+  "type": "USER",
+  "publicPlaylist": false,
+  "url": "http://www.tidal.com/playlist/0f1e2d3c-4b5a-6978-8796-a5b4c3d2e1f0",
+  "image": "11111111-2222-3333-4444-555555555555",
+  "popularity": 0,
+  "squareImage": "66666666-7777-8888-9999-000000000000"
+}

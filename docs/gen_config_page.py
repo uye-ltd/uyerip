@@ -7,9 +7,9 @@ from typing import TypeAliasType
 import mkdocs_gen_files
 from pydantic.fields import FieldInfo
 
-from cli_app.config.settings import Settings, env_fields, nested_model
+from uyerip.config.settings import Settings, env_fields, nested_model
 
-PREFIX = "CLI_APP_"
+PREFIX = "UYERIP_"
 
 
 def type_name(field: FieldInfo) -> str:
@@ -49,8 +49,10 @@ def table(rows: Iterator[tuple[str, FieldInfo]]) -> list[str]:
 lines = [
     "# Configuration",
     "",
-    f"This page is generated from `cli_app.config.Settings`. Values are read from `{PREFIX}*` "
-    "environment variables and `.env` in the working directory; the process environment wins. "
+    f"This page is generated from `uyerip.config.Settings`. Values are read from `{PREFIX}*` "
+    "environment variables, `.env` in the working directory, and a TOML file (`config.toml` in the "
+    "user config directory, or the path in `UYERIP_CONFIG_FILE`); priority is environment, `.env`, "
+    "TOML, defaults. In TOML, use one table per section. "
     f"Nested sections use `__`, for example `{PREFIX}LOG__LEVEL`. Empty values use the default.",
 ]
 
@@ -72,4 +74,4 @@ for name, field in Settings.model_fields.items():
 with mkdocs_gen_files.open("configuration.md", "w") as fd:
     fd.write("\n".join(lines) + "\n")
 
-mkdocs_gen_files.set_edit_path("configuration.md", "../src/cli_app/config/settings.py")
+mkdocs_gen_files.set_edit_path("configuration.md", "../src/uyerip/config/settings.py")

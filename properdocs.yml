@@ -1,8 +1,8 @@
-site_name: typer-template
-site_url: https://rwrotson.github.io/typer-template/
-site_description: A template for building Python CLI apps using Typer with Rich output and structured logging
-repo_url: https://github.com/rwrotson/typer-template
-repo_name: rwrotson/typer-template
+site_name: uyerip
+site_url: https://uye-ltd.github.io/uyerip/
+site_description: Download music from Tidal
+repo_url: https://github.com/uye-ltd/uyerip
+repo_name: uye-ltd/uyerip
 edit_uri: edit/main/docs/
 
 exclude_docs: |
@@ -10,7 +10,7 @@ exclude_docs: |
   /plans/
 
 watch:
-  - src/cli_app/
+  - src/uyerip/
   - .env.example
   - README.md
 

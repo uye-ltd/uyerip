@@ -4,12 +4,14 @@
 
 - Python 3.14+
 - [uv](https://docs.astral.sh/uv/getting-started/installation/)
+- A Tidal account with a subscription
+- Optional: ffmpeg on `PATH` for `--convert` and `-m`
 
 ## Installation
 
 ```bash
 git clone <repo-url>
-cd typer-template
+cd uyerip
 uv sync --all-groups --locked
 uv run pre-commit install
 ```
@@ -25,31 +27,40 @@ Ruff and mypy run from the locked project environment (`uv run --no-sync`), so h
 ## Running the CLI
 
 ```bash
-uv run cli-app --help
-uv run cli-app --version
-uv run cli-app --authors
+uv run uyerip --help
+uv run uyerip --version
+uv run uyerip --authors
 ```
+
+### First download
+
+```bash
+uv run uyerip auth login          # approve the printed URL and code in a browser
+uv run uyerip auth status
+uv run uyerip download https://tidal.com/browse/album/123456 --dry-run
+uv run uyerip download https://tidal.com/browse/album/123456
+```
+
+The [home page](index.md) (the README) lists every command, option, exit code, and troubleshooting hint. `uyerip config path` shows where the session, history database, and logs are stored.
 
 ### Global flags
 
 Place global flags before the subcommand:
 
 ```bash
-uv run cli-app --verbose command example-command hello
+uv run uyerip --verbose download album:123456
 
-uv run cli-app --output-format json command example-command hello
-
-echo "hello" | uv run cli-app command example-command
+uv run uyerip --output-format json search album "dark side"
 ```
 
 ### Shell completion
 
 ```bash
-uv run cli-app completion install
+uv run uyerip completion install
 
-uv run cli-app completion install --shell zsh
+uv run uyerip completion install --shell zsh
 
-uv run cli-app completion show
+uv run uyerip completion show
 ```
 
 ## Development Commands
@@ -91,75 +102,53 @@ uv run cz changelog --dry-run
 
 Bump type is inferred from commits: `fix:` → patch · `feat:` → minor · `feat!:` / `BREAKING CHANGE:` → major.
 
-## Adding a Command Group
+## Adding a Command
 
 See the [architecture guide](architecture.md) for the layers and error handling.
 
-1. Create the use case in `src/cli_app/services/greeting.py`:
+1. Put the use case in `src/uyerip/services/` and expose it through a `Runtime` method in `src/uyerip/runtime/runtime.py`.
+2. Create the command in `src/uyerip/cli/commands/`: read `AppContext` with `get_app_context(ctx)`, build the arguments, call the runtime with `run_command(app_context, work)`, and render the result with `render_output()`:
 
 ```python
-from cli_app.services.errors import InvalidInputError
+from typing import Annotated
+
+import typer
+
+from uyerip.cli.context import get_app_context
+from uyerip.cli.execution import run_command
+from uyerip.runtime import Runtime
+from uyerip.services.ports import CancelToken
+from uyerip.utils.output import render_output
+
+app = typer.Typer(help="Inspect the history.")
 
 
-def greet(name: str) -> str:
-    """Build a greeting for a non-empty name."""
-    if not name.strip():
-        raise InvalidInputError("name must not be empty")
-    return f"Hello, {name}!"
-```
-
-2. Create the command in `src/cli_app/cli/commands/my_command.py`:
-
-```python
-from rich.markup import escape
-from typer import Context, Typer
-
-from cli_app.cli.context import get_app_context
-from cli_app.services.greeting import greet
-from cli_app.utils.output import render_output
-
-app = Typer()
-
-
-@app.command()
-def my_action(ctx: Context, name: str) -> None:
-    """Greet a named user in text or JSON."""
+@app.command("forget")
+def forget(ctx: typer.Context, track_ids: Annotated[list[str], typer.Argument()]) -> None:
+    """Remove tracks from the history."""
     app_context = get_app_context(ctx)
-    message = greet(name)
+
+    async def work(runtime: Runtime, _cancel: CancelToken) -> int:
+        return await runtime.forget(track_ids)
+
+    count = run_command(app_context, work)
+
     render_output(
-        {"message": message},
+        {"forgotten": count},
         app_context.output_format,
-        text_render=lambda: app_context.console.print(escape(message)),
+        text_render=lambda: app_context.console.print(f"Removed {count} tracks."),
     )
 ```
 
-3. Export it from `src/cli_app/cli/commands/__init__.py`:
+3. Export the sub-app from `src/uyerip/cli/commands/__init__.py`, register it with `app.add_typer(...)` in `src/uyerip/cli/app.py`, and add the module to the `CLI command modules` contract in `pyproject.toml`.
 
-```python
-from .my_command import app as my_command_app
-```
+### Testing commands
 
-4. Register it in `src/cli_app/cli/app.py`:
-
-```python
-from cli_app.cli.commands import my_command_app
-
-app.add_typer(my_command_app, name="my-command")
-```
+Tests replace the runtime with a fake: `monkeypatch.setattr("uyerip.cli.app.build_runtime", lambda settings: fake)`, where `fake` is a `Runtime` subclass (`FakeRuntime` in `tests/cli/conftest.py`) that returns canned values.
 
 ### Stdin support
 
-Use `read_stdin_if_piped()` to accept piped input as a fallback when an argument is omitted, and let the use case reject empty input:
-
-```python
-from cli_app.utils.stdin import read_stdin_if_piped
-
-
-@app.command()
-def process(ctx: Context, text: str | None = None) -> None:
-    result = run_use_case(text if text is not None else read_stdin_if_piped())
-    ...
-```
+`collect_refs()` in `uyerip.cli.input` reads references from arguments, `-i FILE`, or piped stdin when neither is given. For other commands, use `read_stdin_if_piped()` from `uyerip.utils.stdin` and let the use case reject empty input.
 
 ## Configuration
 
@@ -167,13 +156,18 @@ Behaviour can be overridden via environment variables or a `.env` file. Sections
 
 | Prefix | Controls |
 |--------|----------|
-| `CLI_APP_CONSOLE__*` | Rich console (width, colors, markup, quiet mode) |
-| `CLI_APP_LOG__*` | Log levels, console renderer, log directory, file rotation |
+| `UYERIP_TIDAL__*` | Stream quality, session file, client credentials, country |
+| `UYERIP_DOWNLOADS__*` | Download folder, concurrency, rate limit, timeouts, retries |
+| `UYERIP_NAMING__*`, `UYERIP_PLAYLISTS__*`, `UYERIP_ARTIST__*` | File name templates, playlist layout, discography filters |
+| `UYERIP_ARTWORK__*`, `UYERIP_METADATA__*` | Cover art, lyrics, credits, ReplayGain, excluded tags |
+| `UYERIP_DATABASE__*`, `UYERIP_CONVERSION__*` | History database, ffmpeg conversion |
+| `UYERIP_CONSOLE__*` | Rich console (width, colors, markup, quiet mode) |
+| `UYERIP_LOG__*` | Log levels, console renderer, log directory, file rotation |
 
 ```env
-CLI_APP_LOG__LEVEL=DEBUG
-CLI_APP_LOG__FORMAT=json
-CLI_APP_CONSOLE__WIDTH=120
+UYERIP_LOG__LEVEL=DEBUG
+UYERIP_LOG__FORMAT=json
+UYERIP_CONSOLE__WIDTH=120
 ```
 
 All variables are listed on the [configuration page](configuration.md).

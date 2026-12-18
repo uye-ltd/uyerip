@@ -1,0 +1,23 @@
+{
+  "limit": 100,
+  "offset": 0,
+  "totalNumberOfItems": 2,
+  "items": [
+    {
+      "type": "track",
+      "item": {"id": 90000001, "title": "Example Song", "album": {"id": 80000001, "title": "Example Album", "cover": null}},
+      "credits": [
+        {"type": "Composer", "contributors": [{"name": "Jane Writer", "id": 1}, {"name": "John Writer"}]},
+        {"type": "Lyricist", "contributors": [{"name": "Jane Writer", "id": 1}]},
+        {"type": "Producer", "contributors": [{"name": "Pat Producer"}]},
+        {"type": "Mixing Engineer", "contributors": [{"name": "Max Mixer"}, {"name": "Max Mixer"}]},
+        {"type": "Vocals", "contributors": []}
+      ]
+    },
+    {
+      "type": "video",
+      "item": {"id": 95000001, "title": "Example Video"},
+      "credits": []
+    }
+  ]
+}

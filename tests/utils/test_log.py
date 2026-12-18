@@ -5,9 +5,9 @@ from pathlib import Path
 
 import pytest
 
-import cli_app.config.settings as settings_module
-from cli_app.config import LogSettings
-from cli_app.utils.log import (
+import uyerip.config.settings as settings_module
+from uyerip.config import LogSettings
+from uyerip.utils.log import (
     FILE_ONLY,
     _AppConsoleHandler,
     _AppFileHandler,
@@ -24,7 +24,7 @@ def test_setup_logging_uses_platform_log_dir_by_default(
     monkeypatch.setattr(settings_module, "user_log_path", lambda _: tmp_path / "platform")
     setup_logging(LogSettings())
     file_handler = next(h for h in clean_root_logger.handlers if isinstance(h, _AppFileHandler))
-    assert Path(file_handler.baseFilename) == tmp_path / "platform" / "cli-app.log"
+    assert Path(file_handler.baseFilename) == tmp_path / "platform" / "uyerip.log"
 
 
 def test_setup_logging_ignores_environment_when_called_without_arguments(
@@ -33,11 +33,11 @@ def test_setup_logging_ignores_environment_when_called_without_arguments(
     clean_root_logger: logging.Logger,
 ) -> None:
     monkeypatch.setattr(settings_module, "user_log_path", lambda _: tmp_path / "platform")
-    monkeypatch.setenv("CLI_APP_LOG__DIR", str(tmp_path / "env"))
-    monkeypatch.setenv("CLI_APP_LOG__LEVEL", "ERROR")
+    monkeypatch.setenv("UYERIP_LOG__DIR", str(tmp_path / "env"))
+    monkeypatch.setenv("UYERIP_LOG__LEVEL", "ERROR")
     setup_logging()
     assert clean_root_logger.level == logging.INFO
-    assert (tmp_path / "platform" / "cli-app.log").exists()
+    assert (tmp_path / "platform" / "uyerip.log").exists()
     assert not (tmp_path / "env").exists()
 
 
@@ -178,7 +178,7 @@ def test_file_only_records_reach_only_the_file(
     err = capsys.readouterr().err
     assert "hidden" not in err
     assert "shown" in err
-    log_text = (tmp_path / "cli-app.log").read_text()
+    log_text = (tmp_path / "uyerip.log").read_text()
     assert "hidden" in log_text
     assert "shown" in log_text
 
@@ -206,7 +206,7 @@ def test_failed_reconfiguration_keeps_previous_handlers(
     assert current == previous
     assert clean_root_logger.level == logging.WARNING
     clean_root_logger.error("still active")
-    event = json.loads((tmp_path / "working" / "cli-app.log").read_text())
+    event = json.loads((tmp_path / "working" / "uyerip.log").read_text())
     assert event["event"] == "still active"
 
 
@@ -237,7 +237,7 @@ def test_file_log_formats_exceptions_as_text(
         raise RuntimeError("boom")
     except RuntimeError:
         clean_root_logger.exception("failed")
-    event = json.loads((tmp_path / "cli-app.log").read_text())
+    event = json.loads((tmp_path / "uyerip.log").read_text())
     assert "RuntimeError: boom" in event["exception"]
 
 

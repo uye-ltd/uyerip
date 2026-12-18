@@ -1,0 +1,15 @@
+{
+  "trackId": 90000001,
+  "assetPresentation": "FULL",
+  "audioMode": "STEREO",
+  "audioQuality": "LOSSLESS",
+  "manifestMimeType": "application/vnd.tidal.bts",
+  "manifestHash": "fake",
+  "manifest": "",
+  "albumReplayGain": -7.5,
+  "albumPeakAmplitude": 0.999969,
+  "trackReplayGain": -8.1,
+  "trackPeakAmplitude": 0.98,
+  "bitDepth": 16,
+  "sampleRate": 44100
+}
