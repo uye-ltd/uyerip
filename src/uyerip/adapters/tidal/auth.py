@@ -17,10 +17,11 @@ from uyerip.services.errors import AuthRequiredError, TidalApiError
 from uyerip.services.models import DeviceLogin, TidalSession
 from uyerip.utils.log import get_logger
 
-# Device-flow client credentials from streamrip; settings can override them.
-CLIENT_ID: Final = base64.b64decode("elU0WEhWVmtjMnREUG80dA==").decode("iso-8859-1")
+# Device-flow client credentials from tiddl, which Tidal allows to stream LOSSLESS as BTS;
+# settings can override them.
+CLIENT_ID: Final = base64.b64decode("NE4zbjZRMXg5NUxMNUs3cA==").decode("iso-8859-1")
 CLIENT_SECRET: Final = base64.b64decode(
-    "VkpLaERGcUpQcXZzUFZOQlY2dWtYVEptd2x2YnR0UDd3bE1scmM3MnNlND0="
+    "b0tPWGZKVzM3MWNYNnhhWjBQeWhnR05CZE5MbEJaZDRBS0tZb3VnTWppaz0="
 ).decode("iso-8859-1")
 
 SCOPE: Final = "r_usr+w_usr+w_sub"

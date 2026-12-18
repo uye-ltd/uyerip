@@ -187,7 +187,7 @@ uyerip config path                  # config file, .env, session file, database,
 - HTTP 429 or slow runs: uyerip retries with backoff and honors `Retry-After`. Lower `UYERIP_DOWNLOADS__MAX_CONCURRENT` or `UYERIP_DOWNLOADS__REQUESTS_PER_MINUTE`.
 - Exit code 6, ffmpeg missing: install ffmpeg or set `UYERIP_CONVERSION__FFMPEG_PATH`; downloads without conversion do not need it.
 - Exit code 3: some tracks failed. `uyerip failed list` shows why; `uyerip failed retry` tries them again.
-- Exit code 9, "Asset is not ready for playback" (401 subStatus 4005): the session's OAuth client may not play streams. Run `uyerip auth import-desktop`, or set `UYERIP_TIDAL__CLIENT_ID` and `UYERIP_TIDAL__CLIENT_SECRET` and run `uyerip auth login` again.
+- Exit code 9, "Asset is not ready for playback" (401 subStatus 4005): the session's OAuth client may not play streams. Sessions made with an older uyerip used a client Tidal no longer lets stream: run `uyerip auth login` again. Otherwise run `uyerip auth import-desktop`, or set `UYERIP_TIDAL__CLIENT_ID` and `UYERIP_TIDAL__CLIENT_SECRET` and run `uyerip auth login` again.
 - `uyerip --verbose ...` raises the log level; `uyerip config path` shows the log directory.
 
 ### Exit codes
@@ -263,7 +263,7 @@ Tidal access uses an OAuth session, not keys in `.env`. Tokens are stored in the
 
 On macOS, `uyerip auth import-desktop` instead reads the session of an already signed-in Tidal Desktop app.
 
-`UYERIP_TIDAL__CLIENT_ID` and `UYERIP_TIDAL__CLIENT_SECRET` are optional overrides of the built-in device-flow client credentials. They are secrets: keep them in `.env` or the environment, never in version control.
+`UYERIP_TIDAL__CLIENT_ID` and `UYERIP_TIDAL__CLIENT_SECRET` are optional overrides of the built-in device-flow client credentials (the client from tiddl, which streams up to LOSSLESS 16-bit/44.1 kHz). They are secrets: keep them in `.env` or the environment, never in version control.
 
 ## Configuration
 
