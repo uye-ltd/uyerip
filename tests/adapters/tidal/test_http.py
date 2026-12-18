@@ -14,9 +14,9 @@ from uyerip.adapters.tidal.http import (
 )
 from uyerip.adapters.tidal.limiter import TokenBucket
 from uyerip.services.errors import (
+    AssetNotReadyError,
     AuthRequiredError,
     NotFoundError,
-    NotStreamableError,
     TidalApiError,
 )
 from uyerip.services.models import TidalSession
@@ -234,7 +234,7 @@ async def test_api_asset_not_ready_is_not_an_auth_error(http_factory: MakeHttp) 
     handler, _ = sequence(httpx.Response(401, json=body))
     credentials = RefreshingCredentials()
 
-    with pytest.raises(NotStreamableError, match="Asset is not ready for playback"):
+    with pytest.raises(AssetNotReadyError, match="Asset is not ready for playback"):
         await TidalApi(http_factory(handler), credentials).get("tracks/1/playbackinfopostpaywall")
 
     assert credentials.refreshes == 0

@@ -11,9 +11,9 @@ import httpx
 from uyerip.adapters.tidal.limiter import Sleep, TokenBucket
 from uyerip.adapters.tidal.schemas import ApiError
 from uyerip.services.errors import (
+    AssetNotReadyError,
     AuthRequiredError,
     NotFoundError,
-    NotStreamableError,
     TidalApiError,
 )
 from uyerip.services.models import TidalSession
@@ -236,5 +236,5 @@ def _raise_for_status(response: httpx.Response, path: str) -> None:
     if status == httpx.codes.NOT_FOUND:
         raise NotFoundError(f"Not found on Tidal: {path}")
     if status == httpx.codes.UNAUTHORIZED and error.sub_status == _ASSET_NOT_READY:
-        raise NotStreamableError(f"Not streamable: {detail}")
+        raise AssetNotReadyError(f"Not streamable: {detail}")
     raise TidalApiError(f"Tidal returned HTTP {status} for {path}: {detail}")

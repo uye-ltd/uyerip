@@ -10,7 +10,7 @@ from typer.testing import CliRunner
 
 from tests.cli.conftest import FakeRuntime, make_report, outcome
 from uyerip.cli.app import app
-from uyerip.services.errors import AuthRequiredError
+from uyerip.services.errors import AuthRequiredError, PlaybackDeniedError
 from uyerip.services.jobs import Codec, ConversionMode
 from uyerip.services.models import ItemKind, ItemRef, OutcomeStatus, PlaylistLayout, Quality
 from uyerip.services.ports import CancelToken
@@ -98,6 +98,16 @@ def test_download_auth_error_exits_4(fake: FakeRuntime) -> None:
 
     assert result.exit_code == 4
     assert "Error: Not logged in" in result.stderr
+    assert result.stdout == ""
+
+
+def test_download_playback_denied_exits_9_with_one_message(fake: FakeRuntime) -> None:
+    fake.error = PlaybackDeniedError("Tidal refused playback for this session's client")
+
+    result = runner.invoke(app, ["download", "album:1"])
+
+    assert result.exit_code == 9
+    assert result.stderr.count("Tidal refused playback") == 1
     assert result.stdout == ""
 
 

@@ -6,7 +6,12 @@ from datetime import UTC, date, datetime
 from pathlib import Path
 
 from uyerip.services.download import DownloadPorts
-from uyerip.services.errors import MediaError, NotFoundError, NotStreamableError
+from uyerip.services.errors import (
+    AssetNotReadyError,
+    MediaError,
+    NotFoundError,
+    NotStreamableError,
+)
 from uyerip.services.jobs import ConversionOptions, ProgressEvent
 from uyerip.services.models import (
     Album,
@@ -160,6 +165,7 @@ class FakeStreams:
     def __init__(self) -> None:
         self.allowed: dict[str, set[Quality]] = {}
         self.errors: dict[str, BaseException] = {}
+        self.not_ready: set[Quality] = set()
         self.hold: asyncio.Event | None = None
         self.calls: list[tuple[str, Quality]] = []
 
@@ -170,6 +176,8 @@ class FakeStreams:
             if self.hold is not None:
                 await self.hold.wait()
             raise self.errors[track_id]
+        if quality in self.not_ready:
+            raise AssetNotReadyError("Asset is not ready for playback")
         if quality not in self.allowed.get(track_id, set(Quality)):
             raise NotStreamableError(f"{quality} unavailable for {track_id}")
         lossless = quality is Quality.LOSSLESS

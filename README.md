@@ -187,6 +187,7 @@ uyerip config path                  # config file, .env, session file, database,
 - HTTP 429 or slow runs: uyerip retries with backoff and honors `Retry-After`. Lower `UYERIP_DOWNLOADS__MAX_CONCURRENT` or `UYERIP_DOWNLOADS__REQUESTS_PER_MINUTE`.
 - Exit code 6, ffmpeg missing: install ffmpeg or set `UYERIP_CONVERSION__FFMPEG_PATH`; downloads without conversion do not need it.
 - Exit code 3: some tracks failed. `uyerip failed list` shows why; `uyerip failed retry` tries them again.
+- Exit code 9, "Asset is not ready for playback" (401 subStatus 4005): the session's OAuth client may not play streams. Run `uyerip auth import-desktop`, or set `UYERIP_TIDAL__CLIENT_ID` and `UYERIP_TIDAL__CLIENT_SECRET` and run `uyerip auth login` again.
 - `uyerip --verbose ...` raises the log level; `uyerip config path` shows the log directory.
 
 ### Exit codes
@@ -202,6 +203,7 @@ uyerip config path                  # config file, .env, session file, database,
 | 6 | ffmpeg missing (conversion requested) |
 | 7 | An audio file could not be tagged or converted |
 | 8 | The history database cannot be opened |
+| 9 | Tidal refused playback for the session's client |
 | 130 | Cancelled with Ctrl-C |
 
 With `-f json`, errors are JSON objects on stderr and stdout stays empty (a `download` that fails partway still prints its report).

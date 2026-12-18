@@ -54,9 +54,10 @@ The root app uses `ServiceErrorGroup` (`cli/errors.py`). It catches `ServiceErro
 | `ToolMissingError` (ffmpeg) | 6 |
 | `MediaError` (tagging or conversion failed) | 7 |
 | `StorageError` (history database) | 8 |
+| `PlaybackDeniedError` (client not allowed to play streams) | 9 |
 | `RunCancelledError` (cancelled by the user) | 130 |
 
-`NotFoundError` and `NotStreamableError` (exit code 1) are per-track errors: the download use case records them as a failed `TrackOutcome` and continues the run. `AuthRequiredError` and `ToolMissingError` abort a run. A cancelled run returns a partial `RunReport` with `cancelled` set; `require_complete(report)` turns it into `RunCancelledError` (130) and failed tracks into `DownloadIncompleteError` (3).
+`NotFoundError` and `NotStreamableError` (exit code 1) are per-track errors: the download use case records them as a failed `TrackOutcome` and continues the run. `AssetNotReadyError` (a `NotStreamableError` for Tidal's 401 subStatus 4005) is also per-track and falls back to a lower quality; when it occurs on every quality of a streamable track, the use case raises `PlaybackDeniedError` (a subclass of `AuthRequiredError`) once instead. `AuthRequiredError`, `PlaybackDeniedError`, and `ToolMissingError` abort a run. A cancelled run returns a partial `RunReport` with `cancelled` set; `require_complete(report)` turns it into `RunCancelledError` (130) and failed tracks into `DownloadIncompleteError` (3).
 
 Add a subclass with its own `exit_code` for each new kind of expected failure. Unexpected exceptions are not caught and keep their traceback. `ServiceErrorGroup` also logs the error with its traceback to the log file only (`extra=FILE_ONLY`), so the message appears on the console once.
 

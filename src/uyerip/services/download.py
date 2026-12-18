@@ -9,10 +9,12 @@ from typing import Final
 
 from uyerip.services.concurrency import TaskCache, first_error, until_cancelled
 from uyerip.services.errors import (
+    AssetNotReadyError,
     AuthRequiredError,
     DownloadIncompleteError,
     MediaError,
     NotStreamableError,
+    PlaybackDeniedError,
     RunCancelledError,
     ServiceError,
     ToolMissingError,
@@ -66,6 +68,12 @@ from uyerip.services.resolve import (
 
 PART_MARK: Final = ".part"
 PROGRESS_STEP_BYTES: Final = 512 * 1024
+
+PLAYBACK_DENIED: Final = (
+    "Tidal refused playback for this session's client (401 subStatus 4005 on every quality); "
+    "run 'uyerip auth import-desktop' or log in with another client via "
+    "UYERIP_TIDAL__CLIENT_ID and UYERIP_TIDAL__CLIENT_SECRET"
+)
 
 # Errors that abort the whole run instead of failing one track.
 FATAL_ERRORS: Final = (AuthRequiredError, ToolMissingError)
@@ -280,11 +288,15 @@ class _Run:
 
     async def _stream(self, job: TrackJob) -> StreamInfo:
         reason = f"No stream for track {job.track.id}"
+        all_not_ready = True
         for quality in job.quality.fallbacks():
             try:
                 return await self._ports.streams.get_stream(job.track.id, quality)
             except NotStreamableError as error:
+                all_not_ready = all_not_ready and isinstance(error, AssetNotReadyError)
                 reason = str(error) or reason
+        if all_not_ready and job.track.streamable:
+            raise PlaybackDeniedError(PLAYBACK_DENIED)
         raise NotStreamableError(reason)
 
     async def _deliver(self, job: TrackJob, stream: StreamInfo) -> TrackOutcome:

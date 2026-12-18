@@ -19,9 +19,11 @@ from uyerip.services.download import (
     require_complete,
 )
 from uyerip.services.errors import (
+    AssetNotReadyError,
     AuthRequiredError,
     DownloadIncompleteError,
     NotFoundError,
+    PlaybackDeniedError,
     RunCancelledError,
     StorageError,
     TidalApiError,
@@ -171,6 +173,45 @@ async def test_no_stream_at_any_quality_fails(harness: Harness, options: Downloa
     assert report.outcomes[0].status is OutcomeStatus.FAILED
     assert report.outcomes[0].reason == "LOW unavailable for 1"
     assert len([call for call in harness.streams.calls if call[0] == "1"]) == 3
+
+
+async def test_asset_not_ready_everywhere_denies_playback_once(
+    harness: Harness, options: DownloadOptions
+) -> None:
+    for track_id in ("1", "2"):
+        harness.streams.errors[track_id] = AssetNotReadyError("Asset is not ready for playback")
+
+    with pytest.raises(PlaybackDeniedError, match="import-desktop"):
+        await run(harness, options)
+
+    assert harness.ledger.failures == {}
+
+
+async def test_asset_not_ready_on_a_non_streamable_track_fails_only_it(
+    harness: Harness, options: DownloadOptions
+) -> None:
+    harness.catalog.tracks["2"] = replace(harness.catalog.tracks["2"], streamable=False)
+    harness.catalog.album_tracks["10"][1] = harness.catalog.tracks["2"]
+    harness.streams.errors["2"] = AssetNotReadyError("Asset is not ready for playback")
+
+    report = await run(harness, options)
+
+    assert by_ref(report) == {"track:1": OutcomeStatus.DOWNLOADED, "track:2": OutcomeStatus.FAILED}
+    assert report.outcomes[1].reason == "Asset is not ready for playback"
+
+
+async def test_asset_not_ready_on_lossless_falls_back_to_high(
+    harness: Harness, options: DownloadOptions
+) -> None:
+    harness.streams.not_ready = {Quality.LOSSLESS}
+
+    report = await run(harness, options)
+
+    assert by_ref(report) == {
+        "track:1": OutcomeStatus.DOWNLOADED,
+        "track:2": OutcomeStatus.DOWNLOADED,
+    }
+    assert report.outcomes[0].quality is Quality.HIGH
 
 
 async def test_skips_tracks_in_the_ledger_unless_forced(

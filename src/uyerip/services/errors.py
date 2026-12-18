@@ -53,6 +53,16 @@ class NotStreamableError(ServiceError):
     """A track has no stream at any allowed quality; recorded as a failed track."""
 
 
+class AssetNotReadyError(NotStreamableError):
+    """Tidal reports a stream as not ready at one quality; lower qualities are still tried."""
+
+
+class PlaybackDeniedError(AuthRequiredError):
+    """The session's OAuth client is not allowed to play streams; aborts the run."""
+
+    exit_code = 9
+
+
 class MediaError(ServiceError):
     """An audio file cannot be tagged or converted."""
 

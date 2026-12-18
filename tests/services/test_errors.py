@@ -1,12 +1,14 @@
 import pytest
 
 from uyerip.services.errors import (
+    AssetNotReadyError,
     AuthRequiredError,
     DownloadIncompleteError,
     InvalidInputError,
     MediaError,
     NotFoundError,
     NotStreamableError,
+    PlaybackDeniedError,
     RunCancelledError,
     ServiceError,
     StorageError,
@@ -29,6 +31,8 @@ from uyerip.services.errors import (
         (RunCancelledError, 130),
         (NotFoundError, 1),
         (NotStreamableError, 1),
+        (AssetNotReadyError, 1),
+        (PlaybackDeniedError, 9),
     ],
 )
 def test_exit_codes(error: type[ServiceError], exit_code: int) -> None:

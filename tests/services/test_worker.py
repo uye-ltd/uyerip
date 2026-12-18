@@ -8,6 +8,7 @@ from uyerip.services.errors import (
     AuthRequiredError,
     InvalidInputError,
     NotFoundError,
+    PlaybackDeniedError,
     RunCancelledError,
     TidalApiError,
 )
@@ -66,6 +67,7 @@ OUTCOMES: dict[str, BaseException | RunReport] = {
     "missing": NotFoundError("gone"),
     "api": TidalApiError("down"),
     "auth": AuthRequiredError("log in"),
+    "denied": PlaybackDeniedError("no playback"),
     "disk": OSError("disk"),
     "interrupted": RunCancelledError("stop"),
     "bug": RuntimeError("bug"),
@@ -88,12 +90,13 @@ async def test_serve_classifies_outcomes() -> None:
         Source([*handles.values(), unreadable]), execute, reports, EventToken(), FakeClock()
     )
 
-    assert stats == WorkerStats(acked=4, requeued=4, rejected=1)
+    assert stats == WorkerStats(acked=4, requeued=5, rejected=1)
     assert [name for name, h in handles.items() if h.acked] == ["ok", "invalid", "missing"]
     assert unreadable.acked
     assert {name: h.requeue for name, h in handles.items() if h.requeue is not None} == {
         "api": True,
         "auth": True,
+        "denied": True,
         "disk": True,
         "interrupted": True,
         "bug": False,
