@@ -86,6 +86,7 @@ class FakeCatalog:
         self.hits: list[SearchHit] = []
         self.errors: dict[str, BaseException] = {}
         self.calls: Counter[str] = Counter()
+        self.gate: asyncio.Event | None = None
 
     def add_album(self, album: Album, tracks: list[Track]) -> None:
         self.albums[album.id] = album
@@ -96,6 +97,8 @@ class FakeCatalog:
     async def _call(self, key: str) -> None:
         self.calls[key] += 1
         await asyncio.sleep(0)
+        if self.gate is not None and key.startswith("get_album"):
+            await self.gate.wait()
         if key in self.errors:
             raise self.errors[key]
 
@@ -111,6 +114,8 @@ class FakeCatalog:
 
     async def get_album_tracks(self, album_id: str) -> Sequence[Track]:
         await self._call(f"get_album_tracks:{album_id}")
+        if album_id not in self.album_tracks:
+            raise NotFoundError(f"Album {album_id} not found")
         return self.album_tracks[album_id]
 
     async def get_album_credits(self, album_id: str) -> Mapping[str, Credits]:

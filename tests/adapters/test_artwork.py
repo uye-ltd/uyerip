@@ -1,4 +1,3 @@
-import asyncio
 import io
 from pathlib import Path
 
@@ -23,64 +22,22 @@ def make_artwork(handler: httpx.MockTransport, retry: RetryPolicy) -> TidalArtwo
     return TidalArtwork(httpx.AsyncClient(transport=handler), retry=retry)
 
 
-async def test_concurrent_requests_share_one_download(retry: RetryPolicy) -> None:
+async def test_downloads_the_cover_url(retry: RetryPolicy) -> None:
     urls: list[str] = []
-    gate = asyncio.Event()
 
-    async def handler(request: httpx.Request) -> httpx.Response:
+    def handler(request: httpx.Request) -> httpx.Response:
         urls.append(str(request.url))
-        await gate.wait()
         return httpx.Response(200, content=b"jpeg")
 
     artwork = make_artwork(httpx.MockTransport(handler), retry)
-    first = asyncio.create_task(artwork.get_cover(COVER, 640))
-    second = asyncio.create_task(artwork.get_cover(COVER.upper(), 640))
-    await asyncio.sleep(0)
-    gate.set()
 
-    assert await first == await second == b"jpeg"
-    assert await artwork.get_cover(COVER, 640) == b"jpeg"
+    assert await artwork.get_cover(COVER.upper(), 640) == b"jpeg"
     assert urls == [
         "https://resources.tidal.com/images/1a2b3c4d/1111/2222/3333/444455556666/640x640.jpg"
     ]
 
 
-async def test_sizes_are_cached_separately(retry: RetryPolicy) -> None:
-    urls: list[str] = []
-
-    def handler(request: httpx.Request) -> httpx.Response:
-        urls.append(request.url.path)
-        return httpx.Response(200, content=b"x")
-
-    artwork = make_artwork(httpx.MockTransport(handler), retry)
-
-    await artwork.get_cover(COVER, 80)
-    await artwork.get_cover(COVER, 1280)
-
-    assert len(urls) == 2
-
-
-async def test_cancelled_caller_does_not_cancel_the_shared_download(retry: RetryPolicy) -> None:
-    gate = asyncio.Event()
-
-    async def handler(request: httpx.Request) -> httpx.Response:
-        await gate.wait()
-        return httpx.Response(200, content=b"jpeg")
-
-    artwork = make_artwork(httpx.MockTransport(handler), retry)
-    first = asyncio.create_task(artwork.get_cover(COVER, 80))
-    second = asyncio.create_task(artwork.get_cover(COVER, 80))
-    await asyncio.sleep(0)
-
-    first.cancel()
-    gate.set()
-
-    assert await second == b"jpeg"
-    with pytest.raises(asyncio.CancelledError):
-        await first
-
-
-async def test_failures_are_retried_and_not_cached(retry: RetryPolicy) -> None:
+async def test_transient_failures_are_retried(retry: RetryPolicy) -> None:
     calls = 0
 
     def handler(request: httpx.Request) -> httpx.Response:

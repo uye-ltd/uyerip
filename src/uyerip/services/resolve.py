@@ -1,3 +1,4 @@
+import asyncio
 import re
 import unicodedata
 from collections.abc import AsyncIterator, Coroutine, Iterable, Mapping, Sequence
@@ -5,7 +6,7 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any, Final
 
-from uyerip.services.concurrency import TaskCache, gather_all
+from uyerip.services.concurrency import TaskCache, first_error, gather_all
 from uyerip.services.errors import NotFoundError, NotStreamableError, TidalApiError
 from uyerip.services.jobs import DownloadOptions
 from uyerip.services.models import (
@@ -185,9 +186,18 @@ class Resolver:
         return ResolvedItem(track.ref, track.title, jobs=self._new_jobs([job]))
 
     async def _album(self, album_id: str, source: ItemRef) -> ResolvedItem:
-        album = await self._album_of(album_id)
-        tracks = await self._catalog.get_album_tracks(album_id)
-        credits_by_track = await self._credits_of(album_id)
+        try:
+            async with asyncio.TaskGroup() as group:
+                album_task = group.create_task(self._album_of(album_id))
+                tracks_task = group.create_task(self._catalog.get_album_tracks(album_id))
+                credits_task = group.create_task(self._credits_of(album_id))
+        except BaseExceptionGroup as errors:
+            raise first_error(errors) from None
+        album, tracks, credits_by_track = (
+            album_task.result(),
+            tracks_task.result(),
+            credits_task.result(),
+        )
         jobs = [
             self._place(track, album, source, credits_by_track.get(track.id)) for track in tracks
         ]
@@ -203,9 +213,12 @@ class Resolver:
     ) -> ResolvedItem:
         playlist = replace(playlist, tracks_count=len(tracks))
         album_ids = list(dict.fromkeys(track.album.id for track in tracks))
-        albums = dict(
-            zip(album_ids, await gather_all(map(self._album_or_error, album_ids)), strict=True)
+        fetched_albums, fetched_credits = await asyncio.gather(
+            gather_all(map(self._album_or_error, album_ids)),
+            gather_all(map(self._credits_of, album_ids)),
         )
+        albums = dict(zip(album_ids, fetched_albums, strict=True))
+        credits_of = dict(zip(album_ids, fetched_credits, strict=True))
 
         ref = ItemRef(kind, playlist.id)
         entries: list[TrackJob] = []
@@ -215,7 +228,7 @@ class Resolver:
             if isinstance(album, Exception):
                 failed.append(failed_outcome(track.ref, track.title, album, source))
                 continue
-            credits_by_track = await self._credits_of(album.id)
+            credits_by_track = credits_of[album.id]
             context = self._context(playlist, ref, position)
             entries.append(
                 self._place(track, album, source, credits_by_track.get(track.id), context)

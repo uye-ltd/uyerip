@@ -1,4 +1,3 @@
-import asyncio
 import io
 import re
 from pathlib import Path
@@ -19,35 +18,21 @@ _COVER_ID: Final = re.compile(r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}", re
 
 
 class TidalArtwork:
-    """Download cover art, sharing one request per cover and size."""
+    """Download cover art."""
 
     def __init__(self, client: httpx.AsyncClient, *, retry: RetryPolicy | None = None) -> None:
         self._client = client
         self._retry = retry or RetryPolicy()
-        self._tasks: dict[tuple[str, int], asyncio.Task[bytes]] = {}
 
     async def get_cover(self, cover_id: str, size_px: int) -> bytes:
-        """Return JPEG bytes of a square cover; concurrent calls for it share one download."""
+        """Return JPEG bytes of a square cover."""
         if _COVER_ID.fullmatch(cover_id) is None:
             raise InvalidInputError(f"Invalid cover ID {cover_id!r}")
         if size_px not in ARTWORK_SIZES:
             sizes = ", ".join(map(str, ARTWORK_SIZES))
             raise InvalidInputError(f"Cover size must be one of {sizes}, got {size_px}")
 
-        key = (cover_id.lower(), size_px)
-        task = self._tasks.get(key)
-        if task is None:
-            task = asyncio.ensure_future(self._download(*key))
-            self._tasks[key] = task
-            task.add_done_callback(lambda done: self._finished(key, done))
-
-        # Shielded so that cancelling one caller does not cancel the others.
-        return await asyncio.shield(task)
-
-    def _finished(self, key: tuple[str, int], task: asyncio.Task[bytes]) -> None:
-        # Failures are not cached; reading the exception marks it as retrieved.
-        if task.cancelled() or task.exception() is not None:
-            self._tasks.pop(key, None)
+        return await self._download(cover_id.lower(), size_px)
 
     async def _download(self, cover_id: str, size_px: int) -> bytes:
         url = f"{IMAGE_URL}/{cover_id.replace('-', '/')}/{size_px}x{size_px}.jpg"

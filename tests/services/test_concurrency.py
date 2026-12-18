@@ -1,5 +1,7 @@
 import asyncio
 import inspect
+from collections.abc import Callable, Coroutine
+from typing import Any
 
 import pytest
 
@@ -109,6 +111,45 @@ async def test_task_cache_survives_a_cancelled_caller_and_closes() -> None:
     cache.close()
     with pytest.raises(asyncio.CancelledError):
         await pending
+
+
+async def test_task_cache_evicts_done_entries_least_recently_used() -> None:
+    cache: TaskCache[int] = TaskCache(max_done=2)
+    calls: list[str] = []
+
+    def factory(key: str) -> Callable[[], Coroutine[Any, Any, int]]:
+        async def run() -> int:
+            calls.append(key)
+            return 1
+
+        return run
+
+    for key in ("a", "b", "a", "c", "a", "b"):
+        await cache.get(key, factory(key))
+        await asyncio.sleep(0)
+
+    assert calls == ["a", "b", "c", "b"]
+
+
+async def test_task_cache_keeps_in_flight_tasks_beyond_max_done() -> None:
+    cache: TaskCache[int] = TaskCache(max_done=1)
+    release = asyncio.Event()
+    calls = 0
+
+    async def slow() -> int:
+        nonlocal calls
+        calls += 1
+        await release.wait()
+        return 2
+
+    waiting = [asyncio.create_task(cache.get(str(i), slow)) for i in range(3)]
+    await asyncio.sleep(0)
+    again = asyncio.create_task(cache.get("0", slow))
+    await asyncio.sleep(0)
+    release.set()
+
+    assert await asyncio.gather(*waiting, again) == [2, 2, 2, 2]
+    assert calls == 3
 
 
 async def test_gather_all() -> None:

@@ -68,6 +68,7 @@ from uyerip.services.resolve import (
 
 PART_MARK: Final = ".part"
 PROGRESS_STEP_BYTES: Final = 512 * 1024
+COVER_CACHE_SIZE: Final = 32
 
 PLAYBACK_DENIED: Final = (
     "Tidal refused playback for this session's client (401 subStatus 4005 on every quality); "
@@ -181,7 +182,7 @@ class _Run:
         self._outcomes: dict[int, TrackOutcome] = {}
         self._results: dict[Path, TrackOutcome] = {}
         self._playlists: list[PlaylistFile] = []
-        self._covers: TaskCache[bytes] = TaskCache()
+        self._covers: TaskCache[bytes] = TaskCache(max_done=COVER_CACHE_SIZE)
         self._cover_dirs: set[Path] = set()
 
     def outcomes(self) -> tuple[TrackOutcome, ...]:

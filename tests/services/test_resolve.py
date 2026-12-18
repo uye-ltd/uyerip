@@ -367,3 +367,36 @@ async def test_derived_names_fit_in_255_bytes(catalog: FakeCatalog) -> None:
 
     stem = item.jobs[0].stem
     assert len(f"{stem} (99){'y' * 32}.part.flac".encode()) <= 255
+
+
+async def test_album_requests_start_together(catalog: FakeCatalog) -> None:
+    catalog.gate = asyncio.Event()
+    task = asyncio.create_task(resolve(catalog, ItemRef(ItemKind.ALBUM, "10")))
+
+    for _ in range(5):
+        await asyncio.sleep(0)
+
+    assert set(catalog.calls) == {"get_album:10", "get_album_tracks:10", "get_album_credits:10"}
+    catalog.gate.set()
+    [item] = await task
+    assert len(item.jobs) == 2
+
+
+async def test_playlist_requests_start_together(catalog: FakeCatalog) -> None:
+    _playlist(catalog)
+    catalog.gate = asyncio.Event()
+    task = asyncio.create_task(resolve(catalog, ItemRef(ItemKind.PLAYLIST, PLAYLIST_ID)))
+
+    for _ in range(20):
+        await asyncio.sleep(0)
+
+    started = {key for key in catalog.calls if key.startswith("get_album")}
+    assert {
+        "get_album_credits:10",
+        "get_album_credits:60",
+        "get_album:10",
+        "get_album:60",
+    } <= started
+    catalog.gate.set()
+    [item] = await task
+    assert len(item.jobs) == 3

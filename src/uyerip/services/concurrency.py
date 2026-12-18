@@ -32,20 +32,37 @@ async def until_cancelled[T](work: Awaitable[T], cancel: CancelToken) -> T:
 
 
 class TaskCache[T]:
-    """Run each keyed coroutine once; concurrent callers of one key share its task."""
+    """Run each keyed coroutine once; concurrent callers of one key share its task.
 
-    def __init__(self) -> None:
+    With `max_done`, finished entries beyond that count are evicted least recently used first;
+    running tasks are never evicted.
+    """
+
+    def __init__(self, max_done: int | None = None) -> None:
+        self._max_done = max_done
         self._tasks: dict[str, asyncio.Task[T]] = {}
 
     async def get(self, key: str, factory: Callable[[], Coroutine[Any, Any, T]]) -> T:
         """Return the result for `key`, starting `factory()` on the first request."""
-        task = self._tasks.get(key)
+        task = self._tasks.pop(key, None)
         if task is None:
             task = asyncio.create_task(factory())
-            self._tasks[key] = task
+            if self._max_done is not None:
+                task.add_done_callback(lambda _: self._evict())
+        self._tasks[key] = task  # most recently used last
+        self._evict()
 
         # Shielded so that one cancelled caller does not cancel the shared task.
         return await asyncio.shield(task)
+
+    def _evict(self) -> None:
+        if self._max_done is None:
+            return
+        done = [key for key, task in self._tasks.items() if task.done()]
+        for key in done[: max(0, len(done) - self._max_done)]:
+            task = self._tasks.pop(key)
+            if not task.cancelled():
+                task.exception()  # mark as retrieved so eviction never logs a warning
 
     def close(self) -> None:
         """Cancel tasks that are still running."""
