@@ -73,7 +73,10 @@ def record_dict(record: DownloadRecord) -> dict[str, Any]:
 
 
 def render_records(app_context: AppContext, records: Sequence[DownloadRecord]) -> None:
-    """Print records as a table."""
+    """Print records as a table, or a message when there are none."""
+    if not records:
+        app_context.console.print("The history is empty.")
+        return
     table = Table(show_header=True, header_style="bold")
     for column in ("Track", "Quality", "Downloaded", "Path"):
         table.add_column(column, overflow="fold")

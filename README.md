@@ -1,47 +1,45 @@
 # uyerip
 
-Download music from Tidal.
-
-Built on Typer, Rich, structlog, and Pydantic Settings, with strict typing and import-linter layer contracts.
+Command-line downloader for Tidal. It resolves tracks, albums, playlists, mixes, artists, and favorites, downloads them in the best quality your account allows, tags them (cover, credits, lyrics, ReplayGain), keeps a history so repeated runs skip finished tracks, and can convert files with ffmpeg.
 
 ## Features
 
-- Typer app with global `--verbose`, `--output-format text|json`, `--version`, and `--authors` options; JSON on stdout and diagnostics on stderr; piped stdin support; shell completion commands
-- A `services/` layer for use cases; `ServiceError` subclasses map to stderr messages and exit codes; import-linter contracts keep services independent of Typer, Rich, and settings
-- One Pydantic `Settings` with nested `UYERIP_*` sections read from the environment, `.env`, and a TOML file, a test that keeps `.env.example` in sync, and a generated configuration page
-- structlog logging to stderr (console or JSON) and a rotating JSON log file with UTC timestamps
-- Strict MyPy with the Pydantic plugin, Ruff, pytest in parallel and random order with a 95% branch coverage gate, poethepoet tasks, pre-commit hooks, Commitizen
-- CI on Ubuntu and macOS with a lowest-dependency test job, package build with a wheel smoke test, strict docs build, pip-audit, and trivy; actions pinned to commit SHAs; ProperDocs on GitHub Pages after CI passes on a release tag
-
-## Stack
-
-- **[Typer](https://typer.tiangolo.com/)** — CLI framework
-- **[Rich](https://rich.readthedocs.io/)** — terminal output and progress bars
-- **[structlog](https://www.structlog.org/)** — structured logging with context binding; dev console output or JSON for aggregators
-- **[Pydantic Settings](https://docs.pydantic.dev/latest/concepts/pydantic_settings/)** — environment-based configuration
-- **[uv](https://docs.astral.sh/uv/)** — package management
-- **[Ruff](https://docs.astral.sh/ruff/)** — linting and formatting
-- **[MyPy](https://mypy.readthedocs.io/)** — strict type checking
-- **[pytest](https://docs.pytest.org/)** + **[pytest-xdist](https://github.com/pytest-dev/pytest-xdist)** + **[pytest-randomly](https://github.com/pytest-dev/pytest-randomly)** — parallel tests in random order with coverage enforcement
-- **[import-linter](https://import-linter.readthedocs.io/)** — layer boundary contracts
-- **[poethepoet](https://poethepoet.natn.io/)** — task runner
-- **[commitizen](https://commitizen-tools.github.io/commitizen/)** — Conventional Commits + automated versioning and CHANGELOG
-- **[ProperDocs](https://properdocs.org/)** + **[Material for MkDocs](https://squidfunk.github.io/mkdocs-material/)** — documentation site
+- Download from URLs, `kind:id` references, `favorites:*`, or a list piped from `search --refs`
+- Qualities `LOW`, `HIGH`, `LOSSLESS` with fallback to a lower one when a track lacks the requested one
+- Tagging for FLAC, MP4, MP3, and Ogg; embedded and saved covers; `.lrc` lyrics; credits
+- Failure isolation: one failed track does not stop the run; `failed retry` replays the failures
+- Retries with backoff, rate limiting, and timeouts for every request; graceful Ctrl-C
+- Conversion to FLAC, ALAC, MP3, AAC, Opus, or Vorbis, next to the original or replacing it
+- Text output with progress bars, or JSON on stdout (`-f json`) for scripts
+- A core (services, adapters, runtime) that is independent of the CLI, so other interfaces can reuse it
 
 ## Requirements
 
 - Python 3.14+
-- uv
+- [uv](https://docs.astral.sh/uv/)
+- A Tidal account with a subscription
+- Optional: [ffmpeg](https://ffmpeg.org/) on `PATH` (or `UYERIP_CONVERSION__FFMPEG_PATH`) for `--convert` and `-m`
 
-## Getting Started
+## Install
 
 ```bash
-uv sync --all-groups --locked
-
+git clone <repo-url>
+cd uyerip
+uv sync --locked
 uv run uyerip --help
-
-uv run pre-commit install
 ```
+
+For development, use `uv sync --all-groups --locked` and `uv run pre-commit install`.
+
+## Quick start
+
+```bash
+uv run uyerip auth login          # open the printed link, confirm the code
+uv run uyerip download https://tidal.com/browse/album/123456 --dry-run
+uv run uyerip download https://tidal.com/browse/album/123456
+```
+
+Files go to `~/Music/uyerip` unless `-o DIR` or `UYERIP_DOWNLOADS__FOLDER` says otherwise.
 
 ## Development
 
@@ -52,7 +50,7 @@ uv run poe check       # format check, lint, import contracts, type check, tests
 uv run poe quick       # lint, import contracts, type check
 uv run poe fmt
 uv run poe test-fast
-uv run poe test-live   # tests/integration, may use the network; needs --live and reads .env
+uv run poe test-live   # tests/integration against real Tidal; needs a session, see below
 uv run poe docs
 uv run poe audit
 ```
@@ -66,6 +64,22 @@ uv run pytest
 uv run pytest tests/path/to/test.py
 uv build
 ```
+
+### Live tests
+
+`tests/integration/` talks to Tidal and is collected only with `--live`. It needs a stored session (`uyerip auth login`); without one, the tests skip. Downloads go to a temporary folder and database, never to your music folder. IDs come from the environment or `.env`; a test whose ID is unset skips.
+
+| Variable | Used for |
+|----------|----------|
+| `UYERIP_LIVE_ALBUM_ID` | Dry-run planning and the album credits probe |
+| `UYERIP_LIVE_TRACK_ID` | One LOW-quality download, its skip on a second run, and the lyrics probe |
+| `UYERIP_LIVE_MIX_ID` | The mix items probe |
+
+```bash
+UYERIP_LIVE_ALBUM_ID=... UYERIP_LIVE_TRACK_ID=... UYERIP_LIVE_MIX_ID=... uv run poe test-live
+```
+
+Probes of endpoints that have not been verified against the live API (mix items, favorites, album credits, lyrics) skip with a message when the account or region does not offer them.
 
 ## Docs
 
@@ -118,6 +132,15 @@ Defaults come from the settings (see [Configuration](#configuration)); options o
 
 Press Ctrl-C once to stop gracefully: running tracks are cancelled, temporary files removed, and the partial report printed (exit code 130). A second Ctrl-C cancels at once.
 
+#### Playlist layouts
+
+- `folder` (default): tracks sit in one playlist folder, numbered by position (`--no-renumber` keeps album track numbers) and, unless `--original-album` is set, tagged with the playlist name as the album.
+- `library`: tracks go to their own album folders as for album downloads, and a `.m3u8` file lists them (`UYERIP_PLAYLISTS__WRITE_M3U8`).
+
+#### Conversion
+
+`--convert CODEC[:BITRATE]` runs ffmpeg after each track is tagged. By default the converted file is written next to the original (`conversion.mode = "copy"`; `conversion.copy_suffix` is added to the name when both files have the same extension, for example FLAC to FLAC). With `--replace-original` the original is deleted only after the converted file is verified (the output is checked before the original is removed); if conversion fails, the original stays. `-m` is the preset for an MP3 320 kbps copy. Converted files keep the tags and cover. A missing ffmpeg ends the run with exit code 6.
+
 ### search
 
 ```bash
@@ -157,6 +180,14 @@ uyerip config show                  # effective settings; secrets are masked
 uyerip -f json config show
 uyerip config path                  # config file, .env, session file, database, log directory
 ```
+
+### Troubleshooting
+
+- Exit code 4, "Not logged in" or a rejected session: run `uyerip auth login` again. Tokens refresh on their own; a revoked refresh token needs a new login.
+- HTTP 429 or slow runs: uyerip retries with backoff and honors `Retry-After`. Lower `UYERIP_DOWNLOADS__MAX_CONCURRENT` or `UYERIP_DOWNLOADS__REQUESTS_PER_MINUTE`.
+- Exit code 6, ffmpeg missing: install ffmpeg or set `UYERIP_CONVERSION__FFMPEG_PATH`; downloads without conversion do not need it.
+- Exit code 3: some tracks failed. `uyerip failed list` shows why; `uyerip failed retry` tries them again.
+- `uyerip --verbose ...` raises the log level; `uyerip config path` shows the log directory.
 
 ### Exit codes
 

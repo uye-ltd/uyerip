@@ -190,3 +190,19 @@ def test_failed_clear_invalid_reference_exits_2(fake: FakeRuntime) -> None:
 
     assert result.exit_code == 2
     assert fake.calls == []
+
+
+def test_history_list_empty_prints_message_and_json_stays_empty(fake: FakeRuntime) -> None:
+    text = runner.invoke(app, ["history", "list"])
+    data = runner.invoke(app, ["-f", "json", "history", "list"])
+
+    assert "The history is empty." in Text.from_ansi(text.stdout).plain
+    assert json.loads(data.stdout) == []
+
+
+def test_failed_list_empty_prints_message_and_json_stays_empty(fake: FakeRuntime) -> None:
+    text = runner.invoke(app, ["failed", "list"])
+    data = runner.invoke(app, ["-f", "json", "failed", "list"])
+
+    assert "No failed downloads." in Text.from_ansi(text.stdout).plain
+    assert json.loads(data.stdout) == []

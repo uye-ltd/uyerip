@@ -78,3 +78,12 @@ A record logged with `extra=FILE_ONLY` skips the console handler and still reach
 - Expose the use case as a `Runtime` method (`runtime/runtime.py`).
 - Add a command in `cli/commands/`: read `AppContext`, call the runtime through `run_command()`, render the result. Register the command or group in `cli/app.py` and add the module to the command-modules contract in `pyproject.toml`.
 - Test the use case directly in `tests/services/`, the `Runtime` method in `tests/runtime/`, and the argument parsing, output, and exit codes with `CliRunner` and a fake runtime in `tests/cli/`.
+
+## Future interfaces
+
+A queue worker (for example RabbitMQ) is a new package beside `cli` that imports the runtime and never `cli`; add it to the layer contracts. The ports it needs exist in `services/ports.py`; the broker client itself is not implemented.
+
+- `JobSource`: an async iterator of `JobHandle`s. A handle exposes `request` (a `DownloadRequest`; build it in the adapter with `Runtime.request_from_dict(message_body)`, which raises `InvalidInputError` for a bad payload), `ack()`, and `nack(requeue=...)`.
+- `ReportSink`: `publish(report)` sends the `RunReport` (`report.to_dict()`) to a reply queue.
+- `services.worker.serve(jobs, execute, reports, cancel, clock)` loops over the source: `execute` is `lambda request: runtime.execute(request, sink, cancel)`. It acks completed runs (even with failed tracks) and unreadable requests, requeues transient errors and cancelled runs, and rejects unexpected errors without requeue.
+- The worker owns the `Runtime` (`async with build_runtime(load_settings())`), a `CancelToken` set on SIGTERM, and a `ProgressSink` (a no-op or a logging sink).

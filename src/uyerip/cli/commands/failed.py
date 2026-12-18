@@ -118,7 +118,10 @@ def record_dict(record: FailureRecord) -> dict[str, Any]:
 
 
 def render_records(app_context: AppContext, records: Sequence[FailureRecord]) -> None:
-    """Print records as a table."""
+    """Print records as a table, or a message when there are none."""
+    if not records:
+        app_context.console.print("No failed downloads.")
+        return
     table = Table(show_header=True, header_style="bold")
     for column in ("Reference", "Attempts", "Last failed", "Reason"):
         table.add_column(column, overflow="fold")
