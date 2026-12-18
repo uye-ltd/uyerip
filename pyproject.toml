@@ -1,24 +1,17 @@
 # PROJECT ----------------------------------------------------------------------
 [project]
-name = "cli-app"
+name = "uyerip"
 version = "0.5.0"
-description = "Add your description here"
+description = "Download music from Tidal"
 authors = [
     { name = "Igor Lashkov", email = "rwrotson@yandex.ru" },
 ]
 maintainers = []
 keywords = [
-    "template",
-    "example",
-    "typer",
-    "structlog",
-    "pydantic-settings",
-    "uv",
-    "pytest",
-    "ruff",
-    "mypy",
-    "precommit",
-    "properdocs",
+    "tidal",
+    "music",
+    "downloader",
+    "cli",
 ]
 classifiers = [
     "Development Status :: 3 - Alpha",
@@ -31,6 +24,10 @@ license-files = ["LICENSE"]
 readme = "README.md"
 requires-python = ">=3.14"
 dependencies = [
+    "cryptography>=51.0.1",
+    "httpx>=0.29.0",
+    "mutagen>=1.48.1",
+    "pillow>=13.0.0",
     "platformdirs>=4.12.4",
     "pydantic>=2.12.0",
     "pydantic-settings>=2.15.0",
@@ -40,12 +37,12 @@ dependencies = [
 ]
 
 [project.urls]
-Repository = "https://github.com/rwrotson/typer-template"
-Documentation = "https://rwrotson.github.io/typer-template"
-Changelog = "https://github.com/rwrotson/typer-template/blob/main/CHANGELOG.md"
+Repository = "https://github.com/rwrotson/uyerip"
+Documentation = "https://rwrotson.github.io/uyerip"
+Changelog = "https://github.com/rwrotson/uyerip/blob/main/CHANGELOG.md"
 
 [project.scripts]
-cli-app = "cli_app.main:main"
+uyerip = "uyerip.main:main"
 
 [dependency-groups]
 dev = [
@@ -55,6 +52,7 @@ dev = [
     "poethepoet>=0.48.0",
     "pre-commit>=4.6.2",
     "pytest>=9.1.1",
+    "pytest-asyncio>=1.5.0",
     "pytest-cov>=7.1.0",
     "pytest-randomly>=5.0.0",
     "pytest-socket>=0.8.1",
@@ -86,7 +84,7 @@ constraint-dependencies = [
 ]
 
 [tool.uv.build-backend]
-module-name = "cli_app"
+module-name = "uyerip"
 module-root = "src"
 
 
@@ -100,7 +98,7 @@ filterwarnings = ["error"]
 timeout = 30
 
 [tool.coverage.run]
-source = ["cli_app"]
+source = ["uyerip"]
 omit = ["*/__init__.py"]
 branch = true
 parallel = true
@@ -210,7 +208,7 @@ ban-relative-imports = "all"
 max-complexity = 8
 
 [tool.ruff.lint.isort]
-known-first-party = ["cli_app"]
+known-first-party = ["uyerip"]
 
 [tool.ruff.format]
 quote-style = "double"
@@ -233,68 +231,96 @@ major_version_zero = true
 
 # IMPORT-LINTER ----------------------------------------------------------------
 [tool.importlinter]
-root_package = "cli_app"
+root_package = "uyerip"
 include_external_packages = true
 
 [[tool.importlinter.contracts]]
 name = "Package layers"
 type = "layers"
-layers = ["cli_app.main", "cli_app.cli", "cli_app.utils | cli_app.services", "cli_app.config"]
+layers = [
+    "uyerip.main",
+    "uyerip.cli",
+    "uyerip.runtime",
+    "uyerip.adapters",
+    "uyerip.utils | uyerip.services",
+    "uyerip.config",
+]
 
 [[tool.importlinter.contracts]]
 name = "CLI modules layers"
 type = "layers"
-containers = ["cli_app.cli"]
+containers = ["uyerip.cli"]
 layers = ["app", "errors | commands | callbacks", "context"]
 exhaustive = true
 
 [[tool.importlinter.contracts]]
 name = "Utility modules layers"
 type = "layers"
-containers = ["cli_app.utils"]
+containers = ["uyerip.utils"]
 layers = ["output | progress", "console", "format | log | meta | misc | stdin | emoji"]
 exhaustive = true
 
 [[tool.importlinter.contracts]]
 name = "Service modules layers"
 type = "layers"
-containers = ["cli_app.services"]
-layers = ["example", "errors"]
+containers = ["uyerip.services"]
+layers = ["errors"]
 exhaustive = true
 
 [[tool.importlinter.contracts]]
 name = "Services stay independent of the CLI, configuration, and output"
 type = "forbidden"
-source_modules = ["cli_app.services"]
+source_modules = ["uyerip.services"]
 forbidden_modules = [
     "typer", "click", "rich", "structlog", "pydantic_settings", "platformdirs",
-    "cli_app.cli", "cli_app.config", "cli_app.utils",
+    "httpx", "mutagen", "PIL", "cryptography", "pydantic",
+    "uyerip.cli", "uyerip.config", "uyerip.utils",
 ]
+
+[[tool.importlinter.contracts]]
+name = "Runtime stays independent of the CLI and terminal output"
+type = "forbidden"
+source_modules = ["uyerip.runtime"]
+forbidden_modules = ["typer", "click", "rich", "uyerip.cli"]
+
+[[tool.importlinter.contracts]]
+name = "Adapters stay independent of interfaces and the runtime"
+type = "forbidden"
+source_modules = ["uyerip.adapters"]
+forbidden_modules = ["typer", "click", "rich", "uyerip.cli", "uyerip.runtime"]
 
 [[tool.importlinter.contracts]]
 name = "Configuration has no application dependencies"
 type = "forbidden"
-source_modules = ["cli_app.config"]
-forbidden_modules = ["typer", "rich", "cli_app.cli", "cli_app.services", "cli_app.utils"]
+source_modules = ["uyerip.config"]
+forbidden_modules = ["typer", "rich", "uyerip.cli", "uyerip.services", "uyerip.utils"]
 
 [[tool.importlinter.contracts]]
 name = "Utilities do not depend on commands or use cases"
 type = "forbidden"
-source_modules = ["cli_app.utils"]
-forbidden_modules = ["cli_app.cli", "cli_app.services"]
+source_modules = ["uyerip.utils"]
+forbidden_modules = ["uyerip.cli", "uyerip.services"]
 
 [[tool.importlinter.contracts]]
 name = "Transitive dependencies are not imported directly"
 type = "forbidden"
-source_modules = ["cli_app"]
+source_modules = ["uyerip"]
 forbidden_modules = [
+    "_cffi_backend",
     "annotated_doc",
     "annotated_types",
+    "anyio",
+    "certifi",
+    "cffi",
     "click",
     "colorama",
     "dotenv",
+    "h11",
+    "httpcore",
+    "idna",
     "markdown_it",
     "mdurl",
+    "pycparser",
     "pydantic_core",
     "pygments",
     "shellingham",

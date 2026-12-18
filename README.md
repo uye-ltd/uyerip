@@ -1,12 +1,14 @@
-# typer-template
+# uyerip
 
-A Python CLI template with Typer, Rich output, structlog logging, and environment-based settings.
+Download music from Tidal.
 
-## What Is Included
+Built on Typer, Rich, structlog, and Pydantic Settings, with strict typing and import-linter layer contracts.
+
+## Features
 
 - Typer app with global `--verbose`, `--output-format text|json`, `--version`, and `--authors` options; JSON on stdout and diagnostics on stderr; piped stdin support; shell completion commands
 - A `services/` layer for use cases; `ServiceError` subclasses map to stderr messages and exit codes; import-linter contracts keep services independent of Typer, Rich, and settings
-- One Pydantic `Settings` with nested `CLI_APP_CONSOLE__*` and `CLI_APP_LOG__*` sections, a test that keeps `.env.example` in sync, and a generated configuration page
+- One Pydantic `Settings` with nested `UYERIP_CONSOLE__*` and `UYERIP_LOG__*` sections, a test that keeps `.env.example` in sync, and a generated configuration page
 - structlog logging to stderr (console or JSON) and a rotating JSON log file with UTC timestamps
 - Strict MyPy with the Pydantic plugin, Ruff, pytest in parallel and random order with a 95% branch coverage gate, poethepoet tasks, pre-commit hooks, Commitizen
 - CI on Ubuntu and macOS with a lowest-dependency test job, package build with a wheel smoke test, strict docs build, pip-audit, and trivy; actions pinned to commit SHAs; ProperDocs on GitHub Pages after CI passes on a release tag
@@ -36,7 +38,7 @@ A Python CLI template with Typer, Rich output, structlog logging, and environmen
 ```bash
 uv sync --all-groups --locked
 
-uv run cli-app --help
+uv run uyerip --help
 
 uv run pre-commit install
 ```
@@ -88,29 +90,28 @@ The root app exposes flags available to every subcommand:
 JSON output is written to stdout; diagnostics are written to stderr.
 
 ```bash
-cli-app --verbose command example-command hello
-cli-app --output-format json command example-command hello
-echo "hello" | cli-app command example-command
+uyerip --verbose completion show
+uyerip --output-format json <command>
 ```
 
 ## Shell Completion
 
 ```bash
-cli-app completion install
-cli-app completion install --shell zsh
-cli-app completion show
+uyerip completion install
+uyerip completion install --shell zsh
+uyerip completion show
 ```
 
 Or directly via the built-in Typer flags:
 
 ```bash
-cli-app --install-completion
-cli-app --show-completion
+uyerip --install-completion
+uyerip --show-completion
 ```
 
 ## Versioning & Changelog
 
-This template uses [Conventional Commits](https://www.conventionalcommits.org/) enforced by a `commit-msg` pre-commit hook.
+This project uses [Conventional Commits](https://www.conventionalcommits.org/) enforced by a `commit-msg` pre-commit hook.
 
 ```bash
 uv run cz bump
@@ -122,20 +123,20 @@ Bump type is inferred automatically: `fix:` → patch, `feat:` → minor, `feat!
 
 ## Configuration
 
-`cli_app.config.Settings` defines defaults in code and reads `CLI_APP_*` environment variables and `.env`; the process environment wins. Sections are nested with `__`:
+`uyerip.config.Settings` defines defaults in code and reads `UYERIP_*` environment variables and `.env`; the process environment wins. Sections are nested with `__`:
 
 | Prefix | Controls |
 |--------|----------|
-| `CLI_APP_CONSOLE__*` | Rich console (width, colors, markup, quiet mode) |
-| `CLI_APP_LOG__*` | Log levels, console renderer, log directory, file rotation |
+| `UYERIP_CONSOLE__*` | Rich console (width, colors, markup, quiet mode) |
+| `UYERIP_LOG__*` | Log levels, console renderer, log directory, file rotation |
 
 ```env
-CLI_APP_LOG__LEVEL=DEBUG
-CLI_APP_LOG__FORMAT=json
-CLI_APP_CONSOLE__WIDTH=120
+UYERIP_LOG__LEVEL=DEBUG
+UYERIP_LOG__FORMAT=json
+UYERIP_CONSOLE__WIDTH=120
 ```
 
-`CLI_APP_LOG__FILE_NAME` is a basename only; use `CLI_APP_LOG__DIR` to choose the directory.
+`UYERIP_LOG__FILE_NAME` is a basename only; use `UYERIP_LOG__DIR` to choose the directory.
 
 See `.env.example` and the generated configuration page in the documentation site.
 
@@ -147,7 +148,7 @@ docs/
 ├── agents/                  # per-area instructions for coding agents
 └── plans/                   # local staged plans (git-ignored)
 src/
-└── cli_app/
+└── uyerip/
     ├── main.py              # entry point
     ├── cli/
     │   ├── app.py           # root Typer app (--verbose, --output-format, --version, --authors)
@@ -155,9 +156,11 @@ src/
     │   ├── errors.py        # ServiceError → stderr message and exit code
     │   ├── callbacks/       # eager option callbacks (--version, --authors)
     │   └── commands/
-    │       ├── command.py   # example command group (stdin + output-format patterns)
     │       └── completion.py # shell completion sub-app
+    ├── adapters/            # external systems (Tidal API, files, tagging, SQLite, ffmpeg)
+    │   └── tidal/
     ├── config/              # Settings with console and log sections
+    ├── runtime/             # composition root shared by all interfaces
     ├── services/            # use cases and ServiceError; no Typer, Rich, or settings
     └── utils/
         ├── console.py       # singleton Rich Console
@@ -181,7 +184,7 @@ tests/                       # mirrors the package; integration/ holds opt-in --
 | `quality` | ruff format check, ruff lint, import-linter contracts, strict mypy |
 | `test` | parallel tests in random order on Ubuntu and macOS, 95% branch coverage enforced |
 | `lowest` | tests against the lowest allowed direct dependencies |
-| `build` | package build and wheel smoke test (`py.typed`, import from site-packages, `--version`, example command), `properdocs build --strict`, pip-audit, trivy filesystem scan (CRITICAL/HIGH) |
+| `build` | package build and wheel smoke test (`py.typed`, import from site-packages, `--version`), `properdocs build --strict`, pip-audit, trivy filesystem scan (CRITICAL/HIGH) |
 
 Dependabot opens weekly grouped PRs for uv dependencies, GitHub Actions, and pre-commit hooks.
 
@@ -192,21 +195,6 @@ Dependabot opens weekly grouped PRs for uv dependencies, GitHub Actions, and pre
 | `docs` | builds the docs with ProperDocs and deploys it to GitHub Pages via GitHub Actions (version tags only) |
 
 The workflow does not publish the package to PyPI. Set Pages Source to **GitHub Actions** and allow `v*` tags in the `github-pages` environment for tag-triggered deployments.
-
-## Using This Template
-
-The distribution, import package, and CLI command have separate names. Follow the [renaming checklist](https://rwrotson.github.io/typer-template/notes/#renaming-the-template) when copying this template into a new project.
-
-### Remove the Example
-
-The example command is meant to be copied, then deleted. When your first real command exists, remove:
-
-- `src/cli_app/services/example.py` and `tests/services/test_example.py`
-- `src/cli_app/cli/commands/command.py`, its export in `src/cli_app/cli/commands/__init__.py`, and its `add_typer` line in `src/cli_app/cli/app.py`
-- the `example-command` tests in `tests/cli/test_app.py` (keep the global option tests by pointing them at your command)
-- the `cli_app.services.example` and `cli_app.cli.commands.command` rows in `docs/reference/index.md`, and the example references in `docs/architecture.md` and `docs/notes.md`
-
-Then remove imports the deleted tests leave unused (Ruff reports them as F401 but does not fix them automatically) and run `uv run poe check` and `uv run --group docs properdocs build --strict`.
 
 ## Author
 

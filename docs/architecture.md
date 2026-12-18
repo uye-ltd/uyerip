@@ -1,24 +1,28 @@
 # Architecture
 
-Commands are thin adapters: they read input, call a use case, and render its result. Use cases do not know about Typer, Rich, or configuration.
+Commands are thin: they read input, call a use case through the runtime, and render its result. Use cases do not know about Typer, Rich, or configuration. The core (services, adapters, runtime) is independent of the CLI, so another interface, such as a queue worker (for example RabbitMQ), can sit next to `cli` and reuse it. No such interface exists yet.
 
 | Layer | Location | Responsibility | May import |
 | --- | --- | --- | --- |
-| Services | `cli_app/services/` | Use cases, their result types, and `ServiceError` subclasses | Services and the standard library |
-| CLI | `cli_app/cli/` | Typer apps, options, `AppContext`, error reporting, output | All layers |
-| Configuration | `cli_app/config/` | `Settings` with defaults in code, loaded from `CLI_APP_*` and `.env` | Pydantic and the standard library |
-| Utilities | `cli_app/utils/` | Console, logging, output, stdin, metadata helpers | Configuration and third-party libraries |
-| Entry point | `cli_app/main.py` | Validate configuration, set up logging, run the app | All layers |
+| Services | `uyerip/services/` | Use cases, their result types, and `ServiceError` subclasses | Services and the standard library |
+| Adapters | `uyerip/adapters/` | Implementations of service ports: Tidal API, files, tagging, SQLite, ffmpeg | Services, utilities, configuration, and third-party libraries |
+| Runtime | `uyerip/runtime/` | Composition root shared by all interfaces: settings, adapters, use cases | Adapters, services, utilities, configuration |
+| CLI | `uyerip/cli/` | Typer apps, options, `AppContext`, error reporting, output | All layers |
+| Configuration | `uyerip/config/` | `Settings` with defaults in code, loaded from `UYERIP_*` and `.env` | Pydantic and the standard library |
+| Utilities | `uyerip/utils/` | Console, logging, output, stdin, metadata helpers | Configuration and third-party libraries |
+| Entry point | `uyerip/main.py` | Validate configuration, set up logging, run the app | All layers |
 
 ### Rules
 
-- Layers, from top to bottom: entry point, CLI, utilities and services (independent of each other), configuration. A layer may import any layer below it and never one above it.
-- Services import no other layer and none of Typer, Click, Rich, structlog, Pydantic Settings, or platformdirs.
+- Layers, from top to bottom: entry point, CLI, runtime, adapters, utilities and services (independent of each other), configuration. A layer may import any layer below it and never one above it.
+- Services import no other layer and none of Typer, Click, Rich, structlog, Pydantic, Pydantic Settings, platformdirs, httpx, mutagen, Pillow, or cryptography.
+- Runtime imports none of Typer, Click, Rich, or `uyerip.cli`. Adapters also do not import `uyerip.runtime`.
+- A future interface package (for example `workers`) sits beside `cli`, imports the runtime, and never imports `cli`.
 - A module or package whose name starts with `_` is imported only by modules in the same package and its subpackages.
 - Only `load_settings()`, called from `main` and the root callback, reads the environment and `.env`. Other code receives settings as arguments, such as `setup_logging(settings.log)`.
 - Every package with more than one module has an exhaustive `layers` contract: a new module must be added to it.
 - Packages installed only as transitive dependencies are not imported directly.
-- Scripts in `docs/` import only the modules they document, such as `cli_app.config.settings`.
+- Scripts in `docs/` import only the modules they document, such as `uyerip.config.settings`.
 
 import-linter checks the layers (exhaustively per package), the third-party packages of each layer, and direct imports of transitive dependencies with `uv run poe lint-imports`; the contracts are in `pyproject.toml`. Rules that the contracts do not cover are checked in review.
 
@@ -47,7 +51,7 @@ Add a subclass with its own `exit_code` for each new kind of expected failure. U
 
 ## Logging
 
-`cli_app.utils.log.setup_logging()` configures logging for one process:
+`uyerip.utils.log.setup_logging()` configures logging for one process:
 
 1. Without arguments it uses the `LogSettings` defaults; it never reads the environment.
 2. It creates all handlers first; if one fails, the previous configuration stays in place.
@@ -62,5 +66,3 @@ A record logged with `extra=FILE_ONLY` skips the console handler and still reach
 - Put the use case and its result type in `services/`. Raise a `ServiceError` subclass instead of calling `typer.Exit`.
 - Add a command in `cli/commands/`: read `AppContext`, call the use case, render the result. Register the group in `cli/app.py`.
 - Test the use case directly in `tests/services/` and the argument parsing, output, and exit codes with `CliRunner` in `tests/cli/`.
-
-`services/example.py` and `cli/commands/command.py` show this split.

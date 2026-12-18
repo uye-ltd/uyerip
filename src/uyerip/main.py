@@ -2,10 +2,10 @@ import sys
 
 from pydantic import ValidationError
 
-from cli_app.cli.app import app
-from cli_app.config import load_settings
-from cli_app.utils.console import get_console
-from cli_app.utils.log import setup_logging
+from uyerip.cli.app import app
+from uyerip.config import load_settings
+from uyerip.utils.console import get_console
+from uyerip.utils.log import setup_logging
 
 CONFIG_ERROR_EXIT_CODE = 2
 

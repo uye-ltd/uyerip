@@ -3,16 +3,15 @@ from typing import Annotated
 
 from typer import Context, Option, Typer
 
-from cli_app.cli.callbacks import meta as meta_callbacks
-from cli_app.cli.commands import command_app, completion_app
-from cli_app.cli.context import AppContext
-from cli_app.cli.errors import ServiceErrorGroup
-from cli_app.config import load_settings
-from cli_app.utils.console import get_console
-from cli_app.utils.output import OutputFormat
+from uyerip.cli.callbacks import meta as meta_callbacks
+from uyerip.cli.commands import completion_app
+from uyerip.cli.context import AppContext
+from uyerip.cli.errors import ServiceErrorGroup
+from uyerip.config import load_settings
+from uyerip.utils.console import get_console
+from uyerip.utils.output import OutputFormat
 
 app = Typer(cls=ServiceErrorGroup)
-app.add_typer(command_app, name="command")
 app.add_typer(completion_app, name="completion")
 
 

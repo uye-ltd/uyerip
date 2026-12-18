@@ -4,8 +4,8 @@ from pathlib import Path
 import pytest
 from pydantic import ValidationError
 
-from cli_app.config import LogSettings, Settings, load_settings
-from cli_app.config.settings import env_fields
+from uyerip.config import LogSettings, Settings, load_settings
+from uyerip.config.settings import env_fields
 
 ENV_EXAMPLE = Path(__file__).parents[2] / ".env.example"
 
@@ -20,9 +20,9 @@ def test_settings_use_code_defaults() -> None:
 
 
 def test_nested_environment_variables(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
-    monkeypatch.setenv("CLI_APP_CONSOLE__WIDTH", "120")
-    monkeypatch.setenv("CLI_APP_LOG__LEVEL", "WARNING")
-    monkeypatch.setenv("CLI_APP_LOG__DIR", str(tmp_path))
+    monkeypatch.setenv("UYERIP_CONSOLE__WIDTH", "120")
+    monkeypatch.setenv("UYERIP_LOG__LEVEL", "WARNING")
+    monkeypatch.setenv("UYERIP_LOG__DIR", str(tmp_path))
 
     settings = load_settings()
 
@@ -32,8 +32,8 @@ def test_nested_environment_variables(monkeypatch: pytest.MonkeyPatch, tmp_path:
 
 
 def test_process_environment_overrides_dotenv(monkeypatch: pytest.MonkeyPatch) -> None:
-    Path(".env").write_text("CLI_APP_LOG__LEVEL=ERROR\nCLI_APP_LOG__FORMAT=json\n")
-    monkeypatch.setenv("CLI_APP_LOG__LEVEL", "DEBUG")
+    Path(".env").write_text("UYERIP_LOG__LEVEL=ERROR\nUYERIP_LOG__FORMAT=json\n")
+    monkeypatch.setenv("UYERIP_LOG__LEVEL", "DEBUG")
 
     settings = load_settings()
 
@@ -42,12 +42,12 @@ def test_process_environment_overrides_dotenv(monkeypatch: pytest.MonkeyPatch) -
 
 
 def test_empty_values_fall_back_to_defaults(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setenv("CLI_APP_CONSOLE__WIDTH", "")
+    monkeypatch.setenv("UYERIP_CONSOLE__WIDTH", "")
     assert load_settings().console.width is None
 
 
 def test_invalid_level_is_rejected(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setenv("CLI_APP_LOG__LEVEL", "LOUD")
+    monkeypatch.setenv("UYERIP_LOG__LEVEL", "LOUD")
     with pytest.raises(ValidationError):
         load_settings()
 
@@ -57,7 +57,7 @@ def test_env_example_parses_to_defaults() -> None:
 
 
 def test_env_example_documents_every_setting() -> None:
-    documented = set(re.findall(r"^#? ?(CLI_APP_[A-Z_]+)=", ENV_EXAMPLE.read_text(), re.MULTILINE))
+    documented = set(re.findall(r"^#? ?(UYERIP_[A-Z_]+)=", ENV_EXAMPLE.read_text(), re.MULTILINE))
     settings = {name for name, _ in env_fields()}
     assert settings - documented == set(), "add new settings to .env.example"
     assert documented - settings == set(), "remove stale settings from .env.example"

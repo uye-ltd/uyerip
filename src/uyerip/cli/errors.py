@@ -4,10 +4,10 @@ from typing import Any
 import typer
 from typer.core import TyperGroup
 
-from cli_app.cli.context import AppContext
-from cli_app.services.errors import ServiceError
-from cli_app.utils.log import FILE_ONLY
-from cli_app.utils.output import OutputFormat, error_json
+from uyerip.cli.context import AppContext
+from uyerip.services.errors import ServiceError
+from uyerip.utils.log import FILE_ONLY
+from uyerip.utils.output import OutputFormat, error_json
 
 _logger = logging.getLogger(__name__)
 

@@ -65,11 +65,11 @@ jobs:
         run: |
           wheel="$(ls dist/*.whl)"
           # grep -q would exit early and fail unzip with SIGPIPE under pipefail.
-          unzip -l "$wheel" | grep 'cli_app/py.typed'
+          unzip -l "$wheel" | grep 'uyerip/py.typed'
           uv run --isolated --no-project --with "$wheel" python -c \
-            "import cli_app; assert 'site-packages' in cli_app.__file__"
-          uv run --isolated --no-project --with "$wheel" cli-app --version
-          uv run --isolated --no-project --with "$wheel" cli-app command example-command hello
+            "import uyerip; assert 'site-packages' in uyerip.__file__"
+          uv run --isolated --no-project --with "$wheel" uyerip --version
+          uv run --isolated --no-project --with "$wheel" uyerip command example-command hello
       - run: uv run --no-sync properdocs build --strict
       - run: uv run --no-sync poe audit
       - uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0

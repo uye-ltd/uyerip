@@ -3,14 +3,14 @@ from unittest.mock import patch
 
 import pytest
 
-from cli_app.main import CONFIG_ERROR_EXIT_CODE, main
+from uyerip.main import CONFIG_ERROR_EXIT_CODE, main
 
 
 def test_main_calls_startup_sequence() -> None:
     with (
-        patch("cli_app.main.setup_logging") as mock_logging,
-        patch("cli_app.main.get_console") as mock_console,
-        patch("cli_app.main.app") as mock_app,
+        patch("uyerip.main.setup_logging") as mock_logging,
+        patch("uyerip.main.get_console") as mock_console,
+        patch("uyerip.main.app") as mock_app,
     ):
         main()
         mock_logging.assert_called_once()
@@ -19,14 +19,14 @@ def test_main_calls_startup_sequence() -> None:
 
 
 def test_no_app_variables_leak_into_tests() -> None:
-    assert not [name for name in os.environ if name.startswith("CLI_APP_")]
+    assert not [name for name in os.environ if name.startswith("UYERIP_")]
 
 
 def test_main_rejects_invalid_configuration(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    monkeypatch.setenv("CLI_APP_LOG__LEVEL", "LOUD")
-    with patch("cli_app.main.app") as mock_app, pytest.raises(SystemExit) as exit_info:
+    monkeypatch.setenv("UYERIP_LOG__LEVEL", "LOUD")
+    with patch("uyerip.main.app") as mock_app, pytest.raises(SystemExit) as exit_info:
         main()
     assert exit_info.value.code == CONFIG_ERROR_EXIT_CODE
     assert "log.level" in capsys.readouterr().err

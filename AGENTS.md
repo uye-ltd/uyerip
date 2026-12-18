@@ -1,12 +1,12 @@
 # AGENTS.md
 
-A template for building Python CLI apps using [Typer](https://typer.tiangolo.com/) with Rich output, structlog-based structured logging, and Pydantic Settings-based configuration.
+A CLI that downloads music from Tidal, built with [Typer](https://typer.tiangolo.com/), Rich output, structlog logging, and Pydantic Settings configuration. The core is independent of the CLI so other interfaces (for example a queue worker) can reuse it.
 
-Distribution name: `cli-app` | Python package: `cli_app` | Entry point: `cli-app` | Environment prefix: `CLI_APP_`
+Distribution name: `uyerip` | Python package: `uyerip` | Entry point: `uyerip` | Environment prefix: `UYERIP_`
 
 ## Load instructions by path
 
-For each area of the task, mirror its repo-relative path under [docs/agents](docs/agents/) and read the matching guide before editing: for `src/cli_app/utils/log.py`, read the [utilities guide](docs/agents/src/cli_app/utils.md). For any code change, also read [docs/architecture.md](docs/architecture.md). The [Read when](#read-when) table lists every guide.
+For each area of the task, mirror its repo-relative path under [docs/agents](docs/agents/) and read the matching guide before editing: for `src/uyerip/utils/log.py`, read the [utilities guide](docs/agents/src/uyerip/utils.md). For any code change, also read [docs/architecture.md](docs/architecture.md). The [Read when](#read-when) table lists every guide.
 
 ## Commands
 
@@ -14,7 +14,7 @@ This project uses [uv](https://docs.astral.sh/uv/) for package management; the f
 
 ```bash
 uv sync --all-groups --locked
-uv run cli-app --help
+uv run uyerip --help
 uv run poe check        # fmt-check, lint, lint-imports, typecheck, test (95% branch coverage)
 uv run poe quick        # lint, lint-imports, typecheck (no formatting check or tests)
 uv run poe test-fast    # pytest without coverage, parallel, random order
@@ -43,14 +43,16 @@ uv run --group docs properdocs build --strict
 ## Layers
 
 ```
-main      src/cli_app/main.py   `cli-app` console script: loads settings, sets up logging, runs the app
-cli       src/cli_app/cli/      Typer apps, global options, AppContext, error reporting
-utils     src/cli_app/utils/    console, logging, output, stdin, metadata helpers
-services  src/cli_app/services/ use cases, result types, ServiceError hierarchy
-config    src/cli_app/config/   CLI_APP_* Settings with defaults in code
+main      src/uyerip/main.py   `uyerip` console script: loads settings, sets up logging, runs the app
+cli       src/uyerip/cli/      Typer apps, global options, AppContext, error reporting
+runtime   src/uyerip/runtime/  composition root shared by all interfaces: settings -> adapters -> use cases
+adapters  src/uyerip/adapters/ implementations of service ports: Tidal API, files, tagging, SQLite, ffmpeg
+utils     src/uyerip/utils/    console, logging, output, stdin, metadata helpers
+services  src/uyerip/services/ use cases, result types, ServiceError hierarchy
+config    src/uyerip/config/   UYERIP_* Settings with defaults in code
 ```
 
-A layer imports only layers below it; `utils` and `services` are independent, and `services` imports no other layer or Typer, Rich, structlog, or settings. The rules are in [docs/architecture.md](docs/architecture.md#rules); `uv run poe lint-imports` enforces them.
+A layer imports only layers below it; `utils` and `services` are independent, and `services` imports no other layer, no Typer, Rich, structlog, or settings, and no HTTP, tagging, imaging, or crypto libraries. The rules are in [docs/architecture.md](docs/architecture.md#rules); `uv run poe lint-imports` enforces them.
 
 ## Invariants
 
@@ -64,7 +66,7 @@ A layer imports only layers below it; `utils` and `services` are independent, an
 
 ## Code Style
 
-- Internal imports use the `cli_app.` prefix. Ruff bans relative imports except in package `__init__.py`, which may re-export from sibling modules (`from .module import ...`, never `..`).
+- Internal imports use the `uyerip.` prefix. Ruff bans relative imports except in package `__init__.py`, which may re-export from sibling modules (`from .module import ...`, never `..`).
 - Import a module or package whose name starts with `_` only from modules in the same package and its subpackages.
 - MyPy runs with `strict = true` and the Pydantic plugin over `src/`, `tests/`, and `docs/`. All new code must have complete type annotations. Prefer `X | Y` over `Optional[X]`.
 
@@ -90,12 +92,13 @@ A layer imports only layers below it; `utils` and `services` are independent, an
 | Task | Read |
 | --- | --- |
 | Any code change | [docs/architecture.md](docs/architecture.md) (layers, rules, invocation flow, errors, logging) |
-| Working in `src/cli_app/cli/` or `src/cli_app/main.py`, adding a command | [CLI guide](docs/agents/src/cli_app/cli.md) |
-| Working in `src/cli_app/services/` or adding a use case | [Services guide](docs/agents/src/cli_app/services.md) |
-| Working in `src/cli_app/config/`, settings, `.env.example` | [Configuration guide](docs/agents/src/cli_app/config.md) |
-| Working in `src/cli_app/utils/` (console, logging, output, stdin) | [Utilities guide](docs/agents/src/cli_app/utils.md) |
+| Working in `src/uyerip/cli/` or `src/uyerip/main.py`, adding a command | [CLI guide](docs/agents/src/uyerip/cli.md) |
+| Working in `src/uyerip/services/` or adding a use case | [Services guide](docs/agents/src/uyerip/services.md) |
+| Working in `src/uyerip/config/`, settings, `.env.example` | [Configuration guide](docs/agents/src/uyerip/config.md) |
+| Working in `src/uyerip/utils/` (console, logging, output, stdin) | [Utilities guide](docs/agents/src/uyerip/utils.md) |
+| Working in `src/uyerip/adapters/` | [Adapters guide](docs/agents/src/uyerip/adapters.md) |
+| Working in `src/uyerip/runtime/` | [Runtime guide](docs/agents/src/uyerip/runtime.md) |
 | Working in `tests/` | [Test guide](docs/agents/tests.md) |
 | Working in `docs/`, `properdocs.yml`, or public docstrings | [Docs guide](docs/agents/docs.md) |
 | Dependencies, `pyproject.toml`, `uv.lock` | [Dependency guide](docs/agents/pyproject.md) |
 | CI, releases, docs deployment, Dependabot | [GitHub guide](docs/agents/github.md) |
-| Renaming the template | [Renaming checklist](docs/notes.md#renaming-the-template) |

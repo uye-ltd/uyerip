@@ -6,7 +6,7 @@ from typing import TextIO, cast
 
 import structlog
 
-from cli_app.config import LogSettings
+from uyerip.config import LogSettings
 
 # Pass as ``extra`` to keep a record out of the console when the application reports it itself.
 FILE_ONLY = MappingProxyType({"console": False})

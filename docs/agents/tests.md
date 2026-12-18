@@ -2,7 +2,7 @@
 
 - `tests/` mirrors the package (`cli/`, `config/`, `services/`, `utils/`, `test_main.py`). Test use cases directly in `tests/services/`, and argument parsing, output, and exit codes with `CliRunner` in `tests/cli/`.
 - Tests run in parallel (pytest-xdist) and in random order (pytest-randomly); warnings are errors and each test has a 30-second timeout. `poe test` enforces 95% branch coverage. Reproduce an order-dependent failure with `uv run pytest -p randomly --randomly-seed=<seed>` (the seed is printed at the top of the run).
-- Autouse fixtures in `tests/conftest.py` remove `CLI_APP_*` variables, run each test in a temporary working directory (so a local `.env` is not read), restore logging and structlog configuration, and clear the cached console. Tests must not depend on process-wide state or on each other.
+- Autouse fixtures in `tests/conftest.py` remove `UYERIP_*` variables, run each test in a temporary working directory (so a local `.env` is not read), restore logging and structlog configuration, and clear the cached console. Tests must not depend on process-wide state or on each other.
 - pytest adds its own capture handlers to the root logger, so assert on the application's handlers only.
 - Test functions and fixtures need type annotations (mypy strict covers `tests/`) but no docstrings.
 - Run a focused file or `-k` selection before the full suite.
