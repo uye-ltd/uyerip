@@ -64,7 +64,7 @@ class TidalAuth:
         response = await self._post(
             "device_authorization",
             {"client_id": self._client_id, "scope": SCOPE},
-            basic_auth=False,
+            with_secret=False,
         )
         if response.is_error:
             raise TidalApiError(f"Tidal refused the device login (HTTP {response.status_code})")
@@ -118,7 +118,7 @@ class TidalAuth:
                 "grant_type": "refresh_token",
                 "scope": SCOPE,
             },
-            basic_auth=client_id == self._client_id,
+            with_secret=client_id == self._client_id,
         )
         if response.status_code in {
             httpx.codes.BAD_REQUEST,
@@ -193,15 +193,14 @@ class TidalAuth:
         endpoint: str,
         data: Mapping[str, str],
         *,
-        basic_auth: bool = True,
+        with_secret: bool = True,
     ) -> httpx.Response:
-        headers: dict[str, str] = {}
-        if basic_auth:
-            pair = f"{self._client_id}:{self._client_secret}".encode()
-            headers["Authorization"] = f"Basic {base64.b64encode(pair).decode('ascii')}"
-        return await self._http.request(
-            "POST", f"{AUTH_URL}/{endpoint}", data=data, headers=headers
-        )
+        # CloudFront in front of auth.tidal.com answers 403 to any Basic Authorization
+        # header on /token, so the client secret goes in the form body instead.
+        form = dict(data)
+        if with_secret:
+            form["client_secret"] = self._client_secret
+        return await self._http.request("POST", f"{AUTH_URL}/{endpoint}", data=form)
 
 
 def _token_error(response: httpx.Response) -> TokenError:

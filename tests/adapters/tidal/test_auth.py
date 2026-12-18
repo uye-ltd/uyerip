@@ -1,4 +1,3 @@
-import base64
 import dataclasses
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
@@ -98,8 +97,8 @@ async def test_poll_pending(make_http: MakeHttp) -> None:
 
     assert await auth.poll_device_login(LOGIN) is None
     assert form(seen[0])["grant_type"] == DEVICE_GRANT
-    expected = base64.b64encode(f"{CLIENT_ID}:{CLIENT_SECRET}".encode()).decode()
-    assert seen[0].headers["Authorization"] == f"Basic {expected}"
+    assert form(seen[0])["client_secret"] == CLIENT_SECRET
+    assert "Authorization" not in seen[0].headers
 
 
 async def test_poll_success(make_http: MakeHttp, load_fixture: Load) -> None:
@@ -169,7 +168,7 @@ async def test_refresh_keeps_refresh_token(make_http: MakeHttp) -> None:
     assert form(seen[0])["refresh_token"] == "fake-refresh-token"
 
 
-async def test_refresh_with_foreign_client_skips_basic_auth(
+async def test_refresh_with_foreign_client_omits_secret(
     make_http: MakeHttp, load_fixture: Load
 ) -> None:
     auth, seen = make_auth(make_http, httpx.Response(200, json=load_fixture("token")))
@@ -178,6 +177,7 @@ async def test_refresh_with_foreign_client_skips_basic_auth(
 
     assert session.client_id == "desktop"
     assert form(seen[0])["client_id"] == "desktop"
+    assert "client_secret" not in form(seen[0])
     assert "Authorization" not in seen[0].headers
 
 
@@ -188,7 +188,8 @@ async def test_refresh_override_client(make_http: MakeHttp, load_fixture: Load) 
     await auth.refresh(SESSION)
 
     assert form(seen[0])["client_id"] == "mine"
-    assert seen[0].headers["Authorization"] == f"Basic {base64.b64encode(b'mine:secret').decode()}"
+    assert form(seen[0])["client_secret"] == "secret"
+    assert "Authorization" not in seen[0].headers
 
 
 @pytest.mark.parametrize("status", [400, 401, 403])
