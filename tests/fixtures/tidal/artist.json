@@ -1,0 +1,9 @@
+{
+  "id": 7000001,
+  "name": "Example Artist",
+  "artistTypes": ["ARTIST"],
+  "url": "http://www.tidal.com/artist/7000001",
+  "picture": "12121212-3434-5656-7878-909090909090",
+  "popularity": 50,
+  "artistRoles": [{"categoryId": -1, "category": "Artist"}]
+}

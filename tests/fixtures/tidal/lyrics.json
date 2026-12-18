@@ -1,0 +1,9 @@
+{
+  "trackId": 90000001,
+  "lyricsProvider": "Example Provider",
+  "providerCommontrackId": "1",
+  "providerLyricsId": "1",
+  "lyrics": "First line\nSecond line",
+  "subtitles": "[00:01.00] First line\n[00:03.50] Second line",
+  "isRightToLeft": false
+}

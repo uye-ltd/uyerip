@@ -16,6 +16,16 @@ The pages below are generated from public objects in `src/uyerip/`.
 | `uyerip.services.naming` | Render and sanitize file and folder names |
 | `uyerip.services.jobs` | Define download options, requests, and progress events |
 | `uyerip.services.ports` | Define the interfaces adapters and interfaces implement |
+| `uyerip.adapters.session_store` | Store the Tidal session in a private JSON file with a lock |
+| `uyerip.adapters.tidal.http` | Send Tidal API requests with retries, rate limiting, and token refresh |
+| `uyerip.adapters.tidal.limiter` | Limit the request rate with a token bucket |
+| `uyerip.adapters.tidal.schemas` | Validate Tidal responses and map them to domain models |
+| `uyerip.adapters.tidal.catalog` | Read Tidal metadata: tracks, albums, playlists, mixes, artists, favorites, lyrics, credits, search |
+| `uyerip.adapters.tidal.streams` | Resolve playable streams from playback info and BTS manifests |
+| `uyerip.adapters.tidal.crypto` | Decrypt stream keys and encrypted audio |
+| `uyerip.adapters.tidal.auth` | Run the OAuth device flow and token refresh |
+| `uyerip.adapters.tidal.session` | Load, refresh, and save the Tidal session |
+| `uyerip.adapters.tidal.desktop` | Import a session from the Tidal Desktop app on macOS |
 | `uyerip.config.settings` | Define and load application settings |
 | `uyerip.utils.console` | Configure and share the Rich console |
 | `uyerip.utils.log` | Configure console and file logging |

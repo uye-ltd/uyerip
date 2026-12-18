@@ -1,0 +1,35 @@
+{
+  "id": 90000001,
+  "title": "Example Song",
+  "duration": 245,
+  "replayGain": -8.1,
+  "peak": 0.98,
+  "allowStreaming": true,
+  "streamReady": true,
+  "streamStartDate": "2019-05-10T00:00:00.000+0000",
+  "trackNumber": 3,
+  "volumeNumber": 1,
+  "version": "Remastered 2019",
+  "popularity": 31,
+  "copyright": "(P) 2019 Example Records",
+  "url": "http://www.tidal.com/track/90000001",
+  "isrc": "XX0000000001",
+  "editable": false,
+  "explicit": true,
+  "audioQuality": "LOSSLESS",
+  "audioModes": ["STEREO"],
+  "mediaMetadata": {"tags": ["LOSSLESS"]},
+  "artist": {"id": 7000001, "name": "Example Artist", "type": "MAIN", "picture": null},
+  "artists": [
+    {"id": 7000001, "name": "Example Artist", "type": "MAIN", "picture": null},
+    {"id": 7000002, "name": "Guest Singer", "type": "FEATURED", "picture": null}
+  ],
+  "album": {
+    "id": 80000001,
+    "title": "Example Album",
+    "cover": "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee",
+    "vibrantColor": "#ffffff",
+    "videoCover": null
+  },
+  "mixes": {"TRACK_MIX": "0000aaaabbbbccccddddeeeeffff"}
+}

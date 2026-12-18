@@ -95,6 +95,7 @@ testpaths = ["tests"]
 addopts = "-ra --tb=short --strict-markers --strict-config -n auto --disable-socket --allow-unix-socket"
 xfail_strict = true
 filterwarnings = ["error"]
+asyncio_mode = "auto"
 timeout = 30
 
 [tool.coverage.run]
@@ -265,6 +266,20 @@ name = "Service modules layers"
 type = "layers"
 containers = ["uyerip.services"]
 layers = ["ports", "jobs", "naming | refs", "models", "_serial", "errors"]
+exhaustive = true
+
+[[tool.importlinter.contracts]]
+name = "Adapter modules layers"
+type = "layers"
+containers = ["uyerip.adapters"]
+layers = ["tidal | session_store"]
+exhaustive = true
+
+[[tool.importlinter.contracts]]
+name = "Tidal adapter modules layers"
+type = "layers"
+containers = ["uyerip.adapters.tidal"]
+layers = ["auth | catalog | session | streams", "http", "crypto | desktop | limiter | schemas"]
 exhaustive = true
 
 [[tool.importlinter.contracts]]

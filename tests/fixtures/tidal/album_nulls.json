@@ -1,0 +1,16 @@
+{
+  "id": 80000002,
+  "title": "Sparse Single",
+  "numberOfTracks": 1,
+  "numberOfVolumes": 1,
+  "releaseDate": null,
+  "copyright": null,
+  "type": "SINGLE",
+  "version": "Live",
+  "cover": null,
+  "explicit": false,
+  "upc": null,
+  "audioQuality": "SOME_FUTURE_QUALITY",
+  "artist": {"id": 7000003, "name": "Solo Act", "type": "MAIN"},
+  "artists": []
+}
