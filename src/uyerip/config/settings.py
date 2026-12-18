@@ -2,10 +2,10 @@ import os
 from collections.abc import Iterator
 from pathlib import Path
 from string import Formatter
-from typing import Literal
+from typing import Annotated, Literal
 
 from platformdirs import user_config_path, user_data_path, user_log_path
-from pydantic import BaseModel, Field, SecretStr, field_validator
+from pydantic import AfterValidator, BaseModel, Field, SecretStr, field_validator
 from pydantic.fields import FieldInfo
 from pydantic_settings import (
     BaseSettings,
@@ -15,7 +15,10 @@ from pydantic_settings import (
 )
 
 type LogLevel = Literal["DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"]
+type UserPath = Annotated[Path, AfterValidator(Path.expanduser)]
 
+# Must match MAX_COPY_SUFFIX_BYTES in uyerip.services.naming.
+MAX_COPY_SUFFIX_BYTES = 32
 CONFIG_FILE_VARIABLE = "UYERIP_CONFIG_FILE"
 ARTWORK_SIZES = (80, 160, 320, 640, 1280)
 
@@ -98,7 +101,7 @@ class LogSettings(BaseModel):
     format: Literal["console", "json"] = Field(
         default="console", description="Console log renderer; file logs are always JSON"
     )
-    dir: Path | None = Field(
+    dir: UserPath | None = Field(
         default=None, description="Log directory; the platform user log directory if unset"
     )
     file_name: str = Field(
@@ -129,7 +132,7 @@ class TidalSettings(BaseModel):
     quality: Literal["LOW", "HIGH", "LOSSLESS"] = Field(
         default="LOSSLESS", description="Requested stream quality"
     )
-    session_file: Path | None = Field(
+    session_file: UserPath | None = Field(
         default=None, description="Session token file; the platform user data directory if unset"
     )
     client_id: SecretStr | None = Field(
@@ -155,7 +158,7 @@ class TidalSettings(BaseModel):
 class DownloadSettings(BaseModel):
     """Download location, concurrency, and network behavior."""
 
-    folder: Path = Field(
+    folder: UserPath = Field(
         default_factory=lambda: Path.home() / "Music" / "uyerip",
         description="Root download directory",
     )
@@ -287,7 +290,7 @@ class DatabaseSettings(BaseModel):
     """Download history database."""
 
     enabled: bool = Field(default=True, description="Record downloads and failures")
-    path: Path | None = Field(
+    path: UserPath | None = Field(
         default=None, description="SQLite file; the platform user data directory if unset"
     )
 
@@ -319,8 +322,18 @@ class ConversionSettings(BaseModel):
     )
     copy_suffix: str = Field(
         default="",
-        description="Appended to the copy's stem when its extension equals the source's",
+        description="Appended to the copy's stem when its extension equals the source's; "
+        f"at most {MAX_COPY_SUFFIX_BYTES} bytes",
     )
+
+    @field_validator("copy_suffix")
+    @classmethod
+    def _limit_copy_suffix(cls, value: str) -> str:
+        """Keep the copy's file name within the reserved length."""
+        if len(value.encode()) > MAX_COPY_SUFFIX_BYTES:
+            raise ValueError(f"Copy suffix must be at most {MAX_COPY_SUFFIX_BYTES} bytes")
+        return value
+
     ffmpeg_path: str = Field(default="ffmpeg", description="ffmpeg executable")
 
 

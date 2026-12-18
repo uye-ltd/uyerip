@@ -201,7 +201,9 @@ class _Run:
         await self._write_playlists()
 
     def _accept(self, item: ResolvedItem, group: asyncio.TaskGroup) -> None:
-        self._sink.emit(ItemResolved(self._request_id, item.ref, item.title, len(item.jobs)))
+        self._sink.emit(
+            ItemResolved(self._request_id, item.ref, item.title, len(item.jobs) + len(item.failed))
+        )
         for outcome in item.failed:
             group.create_task(self._resolve_failed(next(self._order), outcome))
         for job in item.jobs:
@@ -224,13 +226,20 @@ class _Run:
             except Exception as error:  # noqa: BLE001
                 outcome = failed_outcome(job.ref, job.track.title, error, job.source or job.ref)
             if outcome.status is OutcomeStatus.FAILED:
-                await self._note_failure(outcome)
+                await self._note_failure(self._failure_of(job, outcome))
         self._results[job_key(job)] = outcome
         self._finish(index, outcome)
 
     def _finish(self, index: int, outcome: TrackOutcome) -> None:
         self._outcomes[index] = outcome
         self._sink.emit(TrackFinished(self._request_id, outcome))
+
+    @staticmethod
+    def _failure_of(job: TrackJob, outcome: TrackOutcome) -> TrackOutcome:
+        """Failure to record: a playlist track is retried through its playlist."""
+        if job.playlist is None:
+            return outcome
+        return replace(outcome, ref=job.playlist.ref)
 
     async def _note_failure(self, outcome: TrackOutcome) -> None:
         if not self._options.use_db or self._options.dry_run:
@@ -273,8 +282,9 @@ class _Run:
                 yield conversion_target(final, conversion)
 
     def _planned(self, job: TrackJob) -> TrackOutcome:
-        final = job.path("flac" if job.quality is Quality.LOSSLESS else "m4a")
-        planned = replace(self._outcome(job, OutcomeStatus.PLANNED, final), quality=job.quality)
+        quality = job.planned_quality or job.quality
+        final = job.path("flac" if quality is Quality.LOSSLESS else "m4a")
+        planned = replace(self._outcome(job, OutcomeStatus.PLANNED, final), quality=quality)
         conversion = self._options.conversion
         if conversion is None:
             return planned
@@ -467,7 +477,8 @@ class _Run:
                 await self._ports.run_blocking(_write_text_atomic, playlist.path, text)
             except OSError as error:
                 outcome = failed_outcome(playlist.ref, playlist.title, error, playlist.ref)
-                self._finish(next(self._order), outcome)
+                # Not a track: the event would advance the sink's track counter past its total.
+                self._outcomes[next(self._order)] = outcome
 
     def _m3u8_lines(self, playlist: PlaylistFile) -> list[str]:
         lines = ["#EXTM3U"]

@@ -138,3 +138,20 @@ async def test_run_with_progress_binds_the_request_id_and_returns_the_report() -
     assert report.downloaded == 1
     assert seen == ["req-1"]
     assert "request_id" not in structlog.contextvars.get_contextvars()
+
+
+def test_sink_keeps_one_bar_per_concurrent_track_of_a_ref() -> None:
+    with RichProgressSink(terminal(), enabled=True) as sink:
+        sink.emit(ItemResolved("r", ItemRef(ItemKind.ALBUM, "9"), "Album", 1))
+        sink.emit(ItemResolved("r", ItemRef(ItemKind.ALBUM, "10"), "List", 1))
+        sink.emit(TrackStarted("r", TRACK, "Song"))
+        sink.emit(TrackStarted("r", TRACK, "Song"))
+        assert descriptions(sink) == ["Tracks", "Song", "Song"]
+
+        sink.emit(TrackFinished("r", outcome()))
+        assert descriptions(sink) == ["Tracks", "Song"]
+        sink.emit(TrackFinished("r", outcome()))
+
+        assert descriptions(sink) == ["Tracks"]
+        overall = sink._progress.tasks[0]
+        assert overall.completed <= (overall.total or 0)

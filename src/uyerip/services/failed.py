@@ -38,7 +38,7 @@ async def retry_failed(
         return RunReport(request_id, (), now, now)
 
     report = await download(DownloadRequest(request_id, refs, options), ports, sink, cancel)
-    succeeded = succeeded_refs(refs, report)
+    succeeded = [] if options.dry_run else succeeded_refs(refs, report)
     if succeeded:
         await run_blocking(ledger.clear_failures, succeeded)
     return report

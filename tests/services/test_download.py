@@ -699,3 +699,64 @@ async def test_m3u8_leaves_out_missing_files(
     text = (tmp_path / "Mix Tape" / "Mix Tape.m3u8").read_text(encoding="utf-8")
     assert "gone" not in text
     assert text.count("#EXTINF") == 2
+
+
+async def test_playlist_track_failure_is_recorded_under_the_playlist(
+    harness: Harness, options: DownloadOptions
+) -> None:
+    _playlist_setup(harness)
+    harness.streams.errors["61"] = TidalApiError("server error")
+
+    await run(harness, options, PLAYLIST_REF)
+
+    assert PLAYLIST_REF in harness.ledger.failures
+    assert ItemRef(ItemKind.TRACK, "61") not in harness.ledger.failures
+
+
+async def test_album_track_failure_is_recorded_under_the_track(
+    harness: Harness, options: DownloadOptions
+) -> None:
+    harness.streams.errors["2"] = TidalApiError("server error")
+
+    await run(harness, options, ALBUM_REF)
+
+    assert list(harness.ledger.failures) == [ItemRef(ItemKind.TRACK, "2")]
+
+
+async def test_dry_run_uses_the_planned_quality(
+    harness: Harness, options: DownloadOptions, tmp_path: Path
+) -> None:
+    harness.catalog.tracks["1"] = replace(harness.catalog.tracks["1"], quality=Quality.HIGH)
+    harness.catalog.album_tracks["10"][0] = harness.catalog.tracks["1"]
+
+    report = await run(harness, replace(options, dry_run=True))
+
+    first = report.outcomes[0]
+    assert (first.quality, first.path) == (
+        Quality.HIGH,
+        tmp_path / ALBUM_DIR / "01. Artist - Song 1.m4a",
+    )
+
+
+async def test_item_resolved_counts_failed_tracks(
+    harness: Harness, options: DownloadOptions
+) -> None:
+    _playlist_setup(harness)
+    harness.catalog.errors["get_album:60"] = NotFoundError("gone")
+
+    await run(harness, options, PLAYLIST_REF)
+
+    [resolved] = [e for e in harness.sink.events if isinstance(e, ItemResolved)]
+    assert resolved.track_count == 3
+
+
+async def test_m3u8_failure_emits_no_track_event(
+    harness: Harness, options: DownloadOptions, tmp_path: Path
+) -> None:
+    _playlist_setup(harness)
+    (tmp_path / "Mix Tape" / "Mix Tape.m3u8").mkdir(parents=True)
+
+    await run(harness, options, PLAYLIST_REF)
+
+    finished = [e for e in harness.sink.events if isinstance(e, TrackFinished)]
+    assert len(finished) == 3

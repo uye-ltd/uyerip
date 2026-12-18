@@ -61,7 +61,7 @@ def retry(  # noqa: PLR0913 - one parameter per command-line option
         app_context.settings,
         OptionOverrides(
             quality=quality,
-            output_dir=output_dir,
+            output_dir=None if output_dir is None else output_dir.expanduser(),
             convert=convert,
             conversion_mode=conversion_mode(keep_original),
             mp3_preset=mp3_320,

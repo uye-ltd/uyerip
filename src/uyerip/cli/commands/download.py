@@ -79,7 +79,7 @@ def download(  # noqa: PLR0913 - one parameter per command-line option
         app_context.settings,
         OptionOverrides(
             quality=quality,
-            output_dir=output_dir,
+            output_dir=None if output_dir is None else output_dir.expanduser(),
             force=True if force else None,
             use_db=False if no_db else None,
             playlist_layout=playlist_layout,

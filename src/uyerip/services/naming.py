@@ -48,8 +48,11 @@ TRACK_FIELDS: Final = ALBUM_FIELDS | {
 }
 PLAYLIST_FIELDS: Final = frozenset({"playlist", "playlist_id", "owner"})
 
-# Bytes kept free in a track stem for an extension such as ".flac" and a collision mark " (2)".
-STEM_RESERVE_BYTES: Final = 10
+# Bytes kept free in a track stem for ".part", the longest extension, and a collision mark " (99)".
+STEM_RESERVE_BYTES: Final = 16
+
+# Longest `copy_suffix` in bytes; it must match `ConversionSettings.copy_suffix`.
+MAX_COPY_SUFFIX_BYTES: Final = 32
 
 MIN_NAME_BYTES: Final = 32
 MAX_NAME_BYTES: Final = 255
@@ -94,6 +97,7 @@ class TrackPlacement:
     track: Track
     album: Album
     quality: Quality | None = None
+    album_quality: Quality | None = None
     composer: str | None = None
     playlist: PlaylistContext | None = None
 
@@ -231,9 +235,9 @@ def uses_disc_directory(album: Album, options: NamingOptions) -> bool:
 
 
 def track_location(
-    root: Path, placement: TrackPlacement, options: NamingOptions
+    root: Path, placement: TrackPlacement, options: NamingOptions, extra_reserve: int = 0
 ) -> tuple[Path, str]:
-    """Directory and file stem of a track.
+    """Directory and file stem of a track, leaving `extra_reserve` bytes beyond the default free.
 
     In the playlist `folder` layout the track goes to the playlist folder and is numbered by its
     position when renumbering. Otherwise it goes to its album folder, in `Disc N` when enabled.
@@ -243,13 +247,13 @@ def track_location(
         directory = playlist_directory(root, context.playlist, options)
         tracknumber = context.position if context.renumber else None
     else:
-        directory = album_directory(root, placement.album, options, placement.quality)
+        directory = album_directory(root, placement.album, options, placement.album_quality)
         if uses_disc_directory(placement.album, options):
             directory /= f"Disc {placement.track.discnumber}"
         tracknumber = None
 
     name = render(options.track_file, track_fields(placement, tracknumber))
-    return directory, component(name, options, reserve=STEM_RESERVE_BYTES)
+    return directory, component(name, options, reserve=STEM_RESERVE_BYTES + extra_reserve)
 
 
 def m3u8_path(

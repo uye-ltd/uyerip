@@ -12,7 +12,7 @@ from uyerip.services.models import (
     RunReport,
     TrackOutcome,
 )
-from uyerip.services.naming import NamingOptions
+from uyerip.services.naming import MAX_COPY_SUFFIX_BYTES, NamingOptions
 
 ARTWORK_SIZES: Final = (80, 160, 320, 640, 1280)
 
@@ -73,6 +73,10 @@ class ConversionOptions:
             raise InvalidInputError(f"sample_rate must be positive, got {self.sample_rate}")
         if self.bit_depth not in {None, 16, 24}:
             raise InvalidInputError(f"bit_depth must be 16 or 24, got {self.bit_depth}")
+        if len(self.copy_suffix.encode()) > MAX_COPY_SUFFIX_BYTES:
+            raise InvalidInputError(
+                f"copy_suffix must be at most {MAX_COPY_SUFFIX_BYTES} bytes: {self.copy_suffix!r}"
+            )
         if "/" in self.copy_suffix or "\\" in self.copy_suffix:
             raise InvalidInputError(
                 f"copy_suffix must not contain separators: {self.copy_suffix!r}"

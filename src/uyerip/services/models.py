@@ -286,6 +286,7 @@ class PlaylistContext:
     """Playlist a track was resolved from and how it shapes the track's tags and path."""
 
     playlist: Playlist
+    ref: ItemRef
     position: int
     layout: PlaylistLayout = PlaylistLayout.FOLDER
     album_as_playlist: bool = True
@@ -307,6 +308,7 @@ class TrackJob:
     directory: Path
     stem: str
     quality: Quality
+    planned_quality: Quality | None = None
     playlist: PlaylistContext | None = None
     cover_id: str | None = None
     credits: Credits | None = None

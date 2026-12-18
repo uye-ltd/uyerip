@@ -255,3 +255,18 @@ def test_source_priority(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Non
     assert settings.log.format == "console"  # .env beats TOML
     assert settings.log.file_level == "DEBUG"  # environment beats .env and TOML
     assert Settings(log=LogSettings(level="WARNING")).log.level == "WARNING"  # init beats all
+
+
+def test_paths_expand_the_home_directory() -> None:
+    home = Path.home()
+
+    assert DownloadSettings(folder=Path("~/x")).folder == home / "x"
+    assert TidalSettings(session_file=Path("~/x")).session_file == home / "x"
+    assert DatabaseSettings(path=Path("~/x")).path == home / "x"
+    assert LogSettings(dir=Path("~/x")).dir == home / "x"
+
+
+def test_copy_suffix_is_limited_in_bytes() -> None:
+    assert ConversionSettings(copy_suffix="é" * 16).copy_suffix == "é" * 16
+    with pytest.raises(ValidationError):
+        ConversionSettings(copy_suffix="é" * 17)

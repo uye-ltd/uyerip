@@ -1,3 +1,4 @@
+from dataclasses import replace
 from datetime import date
 from pathlib import Path
 
@@ -11,6 +12,8 @@ from uyerip.services.models import (
     AlbumRef,
     AlbumType,
     Artist,
+    ItemKind,
+    ItemRef,
     Playlist,
     PlaylistContext,
     PlaylistLayout,
@@ -57,6 +60,7 @@ PLAYLIST = Playlist(
     owner="me",
     tracks_count=30,
 )
+PLAYLIST_REF = ItemRef(ItemKind.PLAYLIST, PLAYLIST.id)
 
 
 def test_field_sets_match_config() -> None:
@@ -204,7 +208,7 @@ def test_single_track_location() -> None:
 
 
 def test_playlist_folder_layout_renumbers() -> None:
-    context = PlaylistContext(PLAYLIST, position=12)
+    context = PlaylistContext(PLAYLIST, PLAYLIST_REF, position=12)
 
     directory, stem = track_location(
         ROOT, TrackPlacement(TRACK, ALBUM, playlist=context), NamingOptions()
@@ -215,7 +219,7 @@ def test_playlist_folder_layout_renumbers() -> None:
 
 
 def test_playlist_folder_layout_keeps_numbers() -> None:
-    context = PlaylistContext(PLAYLIST, position=12, renumber=False)
+    context = PlaylistContext(PLAYLIST, PLAYLIST_REF, position=12, renumber=False)
 
     _, stem = track_location(ROOT, TrackPlacement(TRACK, ALBUM, playlist=context), NamingOptions())
 
@@ -223,7 +227,7 @@ def test_playlist_folder_layout_keeps_numbers() -> None:
 
 
 def test_playlist_library_layout_uses_album_folder() -> None:
-    context = PlaylistContext(PLAYLIST, position=12, layout=PlaylistLayout.LIBRARY)
+    context = PlaylistContext(PLAYLIST, PLAYLIST_REF, position=12, layout=PlaylistLayout.LIBRARY)
 
     directory, stem = track_location(
         ROOT, TrackPlacement(TRACK, ALBUM, playlist=context), NamingOptions()
@@ -255,3 +259,24 @@ def test_m3u8_path_per_layout() -> None:
         ROOT / "Road_ Trip" / "Road_ Trip.m3u8"
     )
     assert m3u8_path(ROOT, PLAYLIST, options, PlaylistLayout.LIBRARY) == ROOT / "Road_ Trip.m3u8"
+
+
+def test_stem_reserve_covers_part_extension_and_collision() -> None:
+    options = NamingOptions(track_file="{title}", max_name_bytes=255)
+    long_track = replace(TRACK, title="x" * 400)
+
+    _, stem = track_location(ROOT, TrackPlacement(long_track, ALBUM), options)
+
+    longest = f"{stem} (99).part.flac"
+    assert len(longest.encode()) <= 255
+
+
+def test_extra_reserve_shortens_stem() -> None:
+    options = NamingOptions(track_file="{title}", max_name_bytes=255)
+    long_track = replace(TRACK, title="x" * 400)
+    placement = TrackPlacement(long_track, ALBUM)
+
+    _, plain = track_location(ROOT, placement, options)
+    _, reserved = track_location(ROOT, placement, options, extra_reserve=9)
+
+    assert len(plain.encode()) - len(reserved.encode()) == 9

@@ -258,3 +258,9 @@ def test_event_round_trip(event: ProgressEvent) -> None:
 def test_event_from_dict_rejects(data: dict[str, Any], message: str) -> None:
     with pytest.raises(InvalidInputError, match=message):
         event_from_dict(data)
+
+
+def test_copy_suffix_is_limited_in_bytes() -> None:
+    ConversionOptions(copy_suffix="é" * 16)
+    with pytest.raises(InvalidInputError, match="copy_suffix"):
+        ConversionOptions(copy_suffix="é" * 17)

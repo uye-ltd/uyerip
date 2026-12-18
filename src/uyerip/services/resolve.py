@@ -207,6 +207,7 @@ class Resolver:
             zip(album_ids, await gather_all(map(self._album_or_error, album_ids)), strict=True)
         )
 
+        ref = ItemRef(kind, playlist.id)
         entries: list[TrackJob] = []
         failed: list[TrackOutcome] = []
         for position, track in enumerate(tracks, start=1):
@@ -215,12 +216,11 @@ class Resolver:
                 failed.append(failed_outcome(track.ref, track.title, album, source))
                 continue
             credits_by_track = await self._credits_of(album.id)
-            context = self._context(playlist, position)
+            context = self._context(playlist, ref, position)
             entries.append(
                 self._place(track, album, source, credits_by_track.get(track.id), context)
             )
 
-        ref = ItemRef(kind, playlist.id)
         return ResolvedItem(
             ref,
             playlist.title,
@@ -229,10 +229,11 @@ class Resolver:
             playlist_file=self._playlist_file(ref, playlist, entries),
         )
 
-    def _context(self, playlist: Playlist, position: int) -> PlaylistContext:
+    def _context(self, playlist: Playlist, ref: ItemRef, position: int) -> PlaylistContext:
         options = self._options
         return PlaylistContext(
             playlist,
+            ref,
             position,
             layout=options.playlist_layout,
             album_as_playlist=options.album_as_playlist,
@@ -277,9 +278,12 @@ class Resolver:
     ) -> TrackJob:
         options = self._options
         composer = None if track_credits is None else ", ".join(track_credits.composers) or None
-        quality = _planned_quality(options.quality, track, album)
-        placement = TrackPlacement(track, album, quality, composer, context)
-        directory, stem = track_location(self._root, placement, options.naming)
+        quality = _planned_quality(options.quality, track.quality or album.quality)
+        album_quality = _planned_quality(options.quality, album.quality)
+        placement = TrackPlacement(track, album, quality, album_quality, composer, context)
+        directory, stem = track_location(
+            self._root, placement, options.naming, self._copy_suffix_reserve()
+        )
         return TrackJob(
             ref=track.ref,
             track=track,
@@ -287,11 +291,18 @@ class Resolver:
             directory=directory,
             stem=self._claim(directory, stem, track.id),
             quality=options.quality,
+            planned_quality=quality,
             playlist=context,
             cover_id=album.cover_id or track.album.cover_id,
             credits=track_credits,
             source=source,
         )
+
+    def _copy_suffix_reserve(self) -> int:
+        conversion = self._options.conversion
+        if conversion is None:
+            return 0
+        return len((conversion.copy_suffix or f" ({conversion.codec.value})").encode())
 
     def _claim(self, directory: Path, stem: str, track_id: str) -> str:
         """Reserve a stem; the same track at the same wanted location gets the same stem."""
@@ -331,8 +342,7 @@ def _failed_item(ref: ItemRef, title: str, error: Exception, source: ItemRef) ->
     return ResolvedItem(ref, title, failed=(failed_outcome(ref, title, error, source),))
 
 
-def _planned_quality(requested: Quality, track: Track, album: Album) -> Quality:
-    available = track.quality or album.quality
+def _planned_quality(requested: Quality, available: Quality | None) -> Quality:
     if available is None or available.rank >= requested.rank:
         return requested
     return available

@@ -144,7 +144,7 @@ def _conversion(
         return replace(
             defaults,
             codec=codec,
-            lossy_bitrate=bitrate or defaults.lossy_bitrate,
+            lossy_bitrate=defaults.lossy_bitrate if bitrate is None else bitrate,
             mode=mode or defaults.mode,
         )
     if mode is not None:

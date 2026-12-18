@@ -7,7 +7,13 @@ import pytest
 
 from tests.services.fakes import GUEST, PLAYLIST_ID, FakeCatalog, make_album, make_track
 from uyerip.services.errors import AuthRequiredError, NotFoundError, TidalApiError
-from uyerip.services.jobs import ArtistOptions, DownloadOptions, MetadataOptions
+from uyerip.services.jobs import (
+    ArtistOptions,
+    Codec,
+    ConversionOptions,
+    DownloadOptions,
+    MetadataOptions,
+)
 from uyerip.services.models import (
     Album,
     AlbumType,
@@ -327,3 +333,37 @@ async def test_favorites_expand(catalog: FakeCatalog) -> None:
     ]
     assert items[0].jobs[0].source == refs[0]
     assert items[3].jobs[0].source == refs[2]
+
+
+async def test_album_folder_quality_ignores_per_track_quality(catalog: FakeCatalog) -> None:
+    catalog.tracks["1"] = replace(catalog.tracks["1"], quality=Quality.HIGH)
+    catalog.album_tracks["10"][0] = catalog.tracks["1"]
+    naming = NamingOptions(album_folder="{album} {quality}", track_file="{quality}")
+    options = DownloadOptions(output_dir=ROOT, naming=naming)
+
+    [item] = await resolve(catalog, ItemRef(ItemKind.ALBUM, "10"), options=options)
+
+    assert {job.directory for job in item.jobs} == {ROOT / "Album LOSSLESS"}
+    assert [job.stem for job in item.jobs] == ["HIGH", "LOSSLESS"]
+    assert [job.planned_quality for job in item.jobs] == [Quality.HIGH, Quality.LOSSLESS]
+
+
+async def test_playlist_context_carries_its_ref(catalog: FakeCatalog) -> None:
+    _playlist(catalog)
+
+    [item] = await resolve(catalog, ItemRef(ItemKind.PLAYLIST, PLAYLIST_ID))
+
+    assert {job.playlist.ref for job in item.jobs if job.playlist} == {item.ref}
+
+
+async def test_derived_names_fit_in_255_bytes(catalog: FakeCatalog) -> None:
+    catalog.tracks["1"] = replace(catalog.tracks["1"], title="x" * 400)
+    catalog.album_tracks["10"][0] = catalog.tracks["1"]
+    conversion = ConversionOptions(codec=Codec.MP3, copy_suffix="y" * 32)
+    naming = NamingOptions(track_file="{title}", max_name_bytes=255)
+    options = DownloadOptions(output_dir=ROOT, naming=naming, conversion=conversion)
+
+    [item] = await resolve(catalog, ItemRef(ItemKind.ALBUM, "10"), options=options)
+
+    stem = item.jobs[0].stem
+    assert len(f"{stem} (99){'y' * 32}.part.flac".encode()) <= 255

@@ -31,6 +31,7 @@ def collect_refs(
 
 
 def _read_lines(path: Path) -> list[str]:
+    path = path.expanduser()
     if str(path) == STDIN_FILE:
         return sys.stdin.read().splitlines()
     try:

@@ -72,3 +72,17 @@ async def test_track_error_keeps_the_failure(tmp_path: Path) -> None:
     await retry(harness, tmp_path)
 
     assert set(harness.ledger.failures) == {ALBUM, TRACK}
+
+
+async def test_dry_run_retry_keeps_the_failures(tmp_path: Path) -> None:
+    harness = Harness()
+    album = make_album()
+    harness.catalog.add_album(album, [make_track("1", album, 1)])
+    harness.ledger.record_failure(ALBUM, "earlier", NOW)
+
+    options = DownloadOptions(output_dir=tmp_path, dry_run=True)
+    report = await retry_failed("retry-1", options, harness.ports, harness.sink, harness.cancel)
+
+    assert report.planned == 1
+    assert list(harness.ledger.failures) == [ALBUM]
+    assert "clear_failures" not in harness.ledger.calls

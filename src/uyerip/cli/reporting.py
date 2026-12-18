@@ -48,7 +48,7 @@ class RichProgressSink:
             disable=not enabled,
         )
         self._overall: TaskID | None = None
-        self._tracks: dict[ItemRef, TaskID] = {}
+        self._tracks: dict[ItemRef, list[TaskID]] = {}
         self._expected = 0
 
     def __enter__(self) -> Self:
@@ -71,7 +71,9 @@ class RichProgressSink:
             case ItemResolved(track_count=count):
                 self._expect(count)
             case TrackStarted(ref=ref, title=title):
-                self._tracks[ref] = self._progress.add_task(escape(title), total=None)
+                self._tracks.setdefault(ref, []).append(
+                    self._progress.add_task(escape(title), total=None)
+                )
             case TrackProgress(ref=ref, received=received, total=total):
                 self._advance_track(ref, received, total)
             case TrackFinished(outcome=outcome):
@@ -87,14 +89,16 @@ class RichProgressSink:
             self._progress.update(self._overall, total=self._expected)
 
     def _advance_track(self, ref: ItemRef, received: int, total: int | None) -> None:
-        task = self._tracks.get(ref)
-        if task is not None:
-            self._progress.update(task, completed=received, total=total)
+        tasks = self._tracks.get(ref)
+        if tasks:
+            self._progress.update(tasks[-1], completed=received, total=total)
 
     def _finish_track(self, outcome: TrackOutcome) -> None:
-        task = self._tracks.pop(outcome.ref, None)
-        if task is not None:
-            self._progress.remove_task(task)
+        tasks = self._tracks.get(outcome.ref)
+        if tasks:
+            self._progress.remove_task(tasks.pop())
+            if not tasks:
+                del self._tracks[outcome.ref]
         if self._overall is not None:
             self._progress.advance(self._overall)
 

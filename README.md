@@ -139,7 +139,7 @@ Press Ctrl-C once to stop gracefully: running tracks are cancelled, temporary fi
 
 #### Conversion
 
-`--convert CODEC[:BITRATE]` runs ffmpeg after each track is tagged. By default the converted file is written next to the original (`conversion.mode = "copy"`; `conversion.copy_suffix` is added to the name when both files have the same extension, for example FLAC to FLAC). With `--replace-original` the original is deleted only after the converted file is verified (the output is checked before the original is removed); if conversion fails, the original stays. `-m` is the preset for an MP3 320 kbps copy. Converted files keep the tags and cover. A missing ffmpeg ends the run with exit code 6.
+`--convert CODEC[:BITRATE]` runs ffmpeg after each track is tagged. By default the converted file is written next to the original (`conversion.mode = "copy"`; `conversion.copy_suffix`, at most 32 bytes, is added to the name when both files have the same extension, for example FLAC to FLAC). With `--replace-original` the original is deleted only after the converted file is verified (the output is checked before the original is removed); if conversion fails, the original stays. `-m` is the preset for an MP3 320 kbps copy. Converted files keep the tags and cover. A missing ffmpeg ends the run with exit code 6.
 
 ### search
 

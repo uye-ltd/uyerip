@@ -45,6 +45,7 @@ TRACK = Track(
     tracknumber=3,
 )
 PLAYLIST = Playlist(id="36ea71a8-445e-41a4-82ab-6628c581535d", title="Mix Tape", tracks_count=40)
+PLAYLIST_REF = ItemRef(ItemKind.PLAYLIST, PLAYLIST.id)
 
 
 @pytest.mark.parametrize(
@@ -125,7 +126,7 @@ def test_track_job_tags_without_playlist() -> None:
 
 
 def test_track_job_tags_in_playlist_folder_layout() -> None:
-    job = _job(PlaylistContext(PLAYLIST, position=7))
+    job = _job(PlaylistContext(PLAYLIST, PLAYLIST_REF, position=7))
 
     assert (job.tag_album, job.tag_tracknumber, job.tag_tracktotal) == ("Mix Tape", 7, 40)
 
@@ -133,8 +134,10 @@ def test_track_job_tags_in_playlist_folder_layout() -> None:
 @pytest.mark.parametrize(
     "context",
     [
-        PlaylistContext(PLAYLIST, position=7, layout=PlaylistLayout.LIBRARY),
-        PlaylistContext(PLAYLIST, position=7, album_as_playlist=False, renumber=False),
+        PlaylistContext(PLAYLIST, PLAYLIST_REF, position=7, layout=PlaylistLayout.LIBRARY),
+        PlaylistContext(
+            PLAYLIST, PLAYLIST_REF, position=7, album_as_playlist=False, renumber=False
+        ),
     ],
 )
 def test_track_job_tags_keep_album_values(context: PlaylistContext) -> None:

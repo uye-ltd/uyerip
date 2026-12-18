@@ -189,3 +189,8 @@ def test_mode_changes_the_conversion_that_settings_enable() -> None:
 def test_mode_without_conversion_is_rejected() -> None:
     with pytest.raises(InvalidInputError, match="needs a conversion"):
         resolve_options(Settings(), OptionOverrides(conversion_mode=ConversionMode.COPY))
+
+
+def test_zero_bitrate_is_rejected() -> None:
+    with pytest.raises(InvalidInputError, match="lossy_bitrate"):
+        resolve_options(Settings(), OptionOverrides(convert="mp3:0"))
