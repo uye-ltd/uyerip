@@ -28,3 +28,12 @@ def test_get_console_is_cached() -> None:
 def test_get_console_reads_environment(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("UYERIP_CONSOLE__WIDTH", "77")
     assert get_console().width == 77
+
+
+def test_build_console_writes_to_stderr_when_asked(capsys: pytest.CaptureFixture[str]) -> None:
+    build_console(ConsoleSettings(), stderr=True).print("diagnostic")
+    build_console(ConsoleSettings()).print("result")
+
+    captured = capsys.readouterr()
+    assert captured.err.strip() == "diagnostic"
+    assert captured.out.strip() == "result"

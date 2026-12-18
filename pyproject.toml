@@ -256,7 +256,26 @@ layers = [
 name = "CLI modules layers"
 type = "layers"
 containers = ["uyerip.cli"]
-layers = ["app", "errors | commands | callbacks", "context"]
+layers = [
+    "app",
+    "errors | commands | callbacks",
+    "execution | reporting | input | options",
+    "context",
+]
+exhaustive = true
+
+[[tool.importlinter.contracts]]
+name = "CLI command modules are independent"
+type = "layers"
+containers = ["uyerip.cli.commands"]
+layers = ["download | search | auth | history | failed | config | completion"]
+exhaustive = true
+
+[[tool.importlinter.contracts]]
+name = "Runtime modules layers"
+type = "layers"
+containers = ["uyerip.runtime"]
+layers = ["runtime", "options | control"]
 exhaustive = true
 
 [[tool.importlinter.contracts]]

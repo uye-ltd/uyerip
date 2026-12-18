@@ -29,10 +29,12 @@ import-linter checks the layers (exhaustively per package), the third-party pack
 ## An invocation through the layers
 
 1. `main()` loads `Settings`. Invalid configuration is printed to stderr and exits with code 2. It then configures logging from `settings.log`.
-2. The root callback in `cli/app.py` stores an `AppContext` (settings, console, output format) in `ctx.obj`. Commands read it with `get_app_context(ctx)`.
-3. A command resolves its input (arguments, options, piped stdin) and calls a use case in `services/`.
-4. The use case returns a result or raises a `ServiceError` subclass for an expected failure.
-5. The command renders the result with `render_output()`: JSON on stdout for `--output-format json`, Rich text otherwise.
+2. The root callback in `cli/app.py` stores an `AppContext` (settings, console, output format, runtime factory) in `ctx.obj`. Commands read it with `get_app_context(ctx)`.
+3. A command resolves its input (arguments, `-i FILE`, piped stdin) and builds the options with `resolve_options(settings, overrides)`. Input errors end here with exit code 2.
+4. `run_command()` opens `build_runtime(settings)` inside `asyncio.run` and calls the command's `work(runtime, cancel)`. The runtime creates the HTTP client, adapters, session store, and ledger on first use and wires them into the `services` use case; Ctrl-C sets the cancel token.
+5. The use case returns a result or raises a `ServiceError` subclass for an expected failure.
+6. The command renders the result with `render_output()` or `render_run()`: JSON on stdout for `--output-format json`, Rich text otherwise. Progress bars and prompts go to stderr.
+7. For downloads, `require_complete(report)` then turns failed tracks into exit code 3 and a cancelled run into 130.
 
 ## Errors and exit codes
 
@@ -73,5 +75,6 @@ A record logged with `extra=FILE_ONLY` skips the console handler and still reach
 ## Adding a command
 
 - Put the use case and its result type in `services/`. Raise a `ServiceError` subclass instead of calling `typer.Exit`.
-- Add a command in `cli/commands/`: read `AppContext`, call the use case, render the result. Register the group in `cli/app.py`.
-- Test the use case directly in `tests/services/` and the argument parsing, output, and exit codes with `CliRunner` in `tests/cli/`.
+- Expose the use case as a `Runtime` method (`runtime/runtime.py`).
+- Add a command in `cli/commands/`: read `AppContext`, call the runtime through `run_command()`, render the result. Register the command or group in `cli/app.py` and add the module to the command-modules contract in `pyproject.toml`.
+- Test the use case directly in `tests/services/`, the `Runtime` method in `tests/runtime/`, and the argument parsing, output, and exit codes with `CliRunner` and a fake runtime in `tests/cli/`.

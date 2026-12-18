@@ -6,9 +6,9 @@ from uyerip.config import ConsoleSettings, load_settings
 from uyerip.utils.format import get_theme
 
 
-def build_console(settings: ConsoleSettings) -> Console:
-    """Create a themed Rich console from console settings."""
-    return Console(theme=get_theme(), **settings.model_dump())
+def build_console(settings: ConsoleSettings, *, stderr: bool = False) -> Console:
+    """Create a themed Rich console from console settings, writing to stderr when asked."""
+    return Console(theme=get_theme(), stderr=stderr, **settings.model_dump())
 
 
 @cache

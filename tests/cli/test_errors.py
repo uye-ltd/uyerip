@@ -9,6 +9,7 @@ from typer.testing import CliRunner
 from uyerip.cli.context import AppContext, get_app_context
 from uyerip.cli.errors import ServiceErrorGroup
 from uyerip.config import LogSettings, Settings
+from uyerip.runtime import build_runtime
 from uyerip.services.errors import InvalidInputError, ServiceError
 from uyerip.utils.log import setup_logging
 from uyerip.utils.output import OutputFormat
@@ -23,7 +24,10 @@ def make_app(output_format: OutputFormat | None = None) -> typer.Typer:
     def root(ctx: typer.Context) -> None:
         if output_format is not None:
             ctx.obj = AppContext(
-                settings=Settings(), console=Console(), output_format=output_format
+                settings=Settings(),
+                console=Console(),
+                output_format=output_format,
+                runtime_factory=build_runtime,
             )
 
     @app.command()

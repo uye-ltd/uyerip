@@ -4,14 +4,29 @@ from typing import Annotated
 from typer import Context, Option, Typer
 
 from uyerip.cli.callbacks import meta as meta_callbacks
-from uyerip.cli.commands import completion_app
+from uyerip.cli.commands import (
+    auth_app,
+    completion_app,
+    config_app,
+    download,
+    failed_app,
+    history_app,
+    search,
+)
 from uyerip.cli.context import AppContext
 from uyerip.cli.errors import ServiceErrorGroup
 from uyerip.config import load_settings
+from uyerip.runtime import build_runtime
 from uyerip.utils.console import get_console
 from uyerip.utils.output import OutputFormat
 
 app = Typer(cls=ServiceErrorGroup)
+app.command("download")(download)
+app.command("search")(search)
+app.add_typer(auth_app, name="auth")
+app.add_typer(history_app, name="history")
+app.add_typer(failed_app, name="failed")
+app.add_typer(config_app, name="config")
 app.add_typer(completion_app, name="completion")
 
 
@@ -57,7 +72,10 @@ def main(
 ) -> None:
     """Create the invocation context and set the logging level for CLI commands."""
     ctx.obj = AppContext(
-        settings=load_settings(), console=get_console(), output_format=output_format
+        settings=load_settings(),
+        console=get_console(),
+        output_format=output_format,
+        runtime_factory=build_runtime,
     )
     if verbose:
         root = logging.getLogger()

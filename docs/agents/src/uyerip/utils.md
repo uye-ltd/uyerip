@@ -4,7 +4,7 @@
 
 | Module | Purpose |
 |--------|---------|
-| `utils/console.py` | Singleton Rich `Console` with theming, built from `ConsoleSettings` |
+| `utils/console.py` | Singleton Rich `Console` with theming, built from `ConsoleSettings`; `build_console(settings, stderr=True)` builds a stderr console for progress bars |
 | `utils/log.py` | structlog setup; console and file handlers configured from `LogSettings` |
 | `utils/output.py` | `OutputFormat` enum; `render_output()`, `echo_json()`, and `error_json()` helpers |
 | `utils/stdin.py` | `is_stdin_piped()`, `read_stdin_if_piped()`, `iter_stdin_lines()` |

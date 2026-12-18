@@ -1,19 +1,24 @@
+from collections.abc import Callable
 from dataclasses import dataclass
 
 import typer
 from rich.console import Console
 
 from uyerip.config import Settings
+from uyerip.runtime import Runtime
 from uyerip.utils.output import OutputFormat
+
+type RuntimeFactory = Callable[[Settings], Runtime]
 
 
 @dataclass(frozen=True, slots=True)
 class AppContext:
-    """Hold the settings, console, and output format of one CLI invocation."""
+    """Hold the settings, console, output format, and runtime factory of one CLI invocation."""
 
     settings: Settings
     console: Console
     output_format: OutputFormat
+    runtime_factory: RuntimeFactory
 
 
 def get_app_context(ctx: typer.Context) -> AppContext:

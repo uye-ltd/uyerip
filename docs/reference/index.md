@@ -7,7 +7,20 @@ The pages below are generated from public objects in `src/uyerip/`.
 | `uyerip.main` | Initialize logging and run the CLI |
 | `uyerip.cli.app` | Register command groups and global options |
 | `uyerip.cli.callbacks.meta` | Handle eager metadata options |
+| `uyerip.cli.commands.download` | Download references with options, progress, and a report |
+| `uyerip.cli.commands.search` | Search the catalog; table, JSON, or `kind:id` lines |
+| `uyerip.cli.commands.auth` | Log in, import a desktop session, show status, log out |
+| `uyerip.cli.commands.history` | List and edit the download history |
+| `uyerip.cli.commands.failed` | List, retry, and clear failed downloads |
+| `uyerip.cli.commands.config` | Show effective settings and file locations |
 | `uyerip.cli.commands.completion` | Install or print shell completion |
+| `uyerip.cli.execution` | Run command work in an event loop with Ctrl-C handling |
+| `uyerip.cli.input` | Collect references from arguments, a file, or stdin |
+| `uyerip.cli.options` | Define option types shared by commands |
+| `uyerip.cli.reporting` | Draw progress bars and render run reports |
+| `uyerip.runtime.runtime` | Build adapters from settings and run use cases |
+| `uyerip.runtime.options` | Build download options from settings and apply overrides |
+| `uyerip.runtime.control` | Provide the system clock and an event-backed cancel token |
 | `uyerip.cli.context` | Share settings, console, and output format with commands |
 | `uyerip.cli.errors` | Report service errors and set exit codes |
 | `uyerip.services.errors` | Define expected use-case failures |

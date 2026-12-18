@@ -76,6 +76,105 @@ uv run --group docs properdocs build --strict
 
 Source is in `docs/`. ProperDocs generates the API reference from public docstrings. The release workflow deploys the site to GitHub Pages.
 
+## Usage
+
+Place global flags (`-f json`, `-V`) before the subcommand. `-f json` prints JSON on stdout; progress bars, login prompts, and errors go to stderr.
+
+### download
+
+```bash
+uyerip download https://tidal.com/browse/album/123456 tidal.com/track/42 playlist:0b7c1c0e-5f7a-4b7e-9d4e-2a6f5b2c1d3e
+uyerip download album:123456 --quality HIGH -o ~/Music/tidal
+uyerip download -i refs.txt              # one reference per line; `#` comments and blank lines are skipped
+cat refs.txt | uyerip download           # stdin is read when there are no arguments and no -i
+uyerip download 123456 --type album      # kind of bare numeric IDs (default: track)
+uyerip download album:123456 --dry-run   # planned paths only
+uyerip download album:123456 --force --no-db
+uyerip download playlist:... --playlist-layout library --original-album --no-renumber
+uyerip download album:123456 --convert opus:192 --replace-original
+uyerip download album:123456 -m          # FLAC plus an MP3 320 copy
+uyerip -f json download album:123456 > report.json
+```
+
+References are Tidal URLs (`tidal.com/browse/...`, `listen.tidal.com/...`, a trailing `/u`), `kind:id` (`track`, `album`, `playlist`, `mix`, `artist`), `favorites:tracks|albums|playlists`, bare playlist UUIDs, and bare numeric IDs.
+
+| Option | Effect |
+|--------|--------|
+| `-i`, `--input FILE` | Read references from a file; `-` reads stdin |
+| `--type KIND` | Kind of bare numeric IDs |
+| `-q`, `--quality` | `LOW`, `HIGH`, or `LOSSLESS`; lower qualities are tried when a track lacks the requested one |
+| `-o`, `--output-dir` | Download root |
+| `--force` | Download tracks that the history already lists |
+| `--no-db` | Neither read nor write the history database |
+| `--playlist-layout folder\|library` | Tracks in the playlist folder, or in their album folders |
+| `--playlist-as-album` / `--original-album` | Tag playlist tracks with the playlist name as the album (folder layout) |
+| `--renumber` / `--no-renumber` | Number playlist tracks by position (folder layout) |
+| `--convert CODEC[:BITRATE]` | Convert with ffmpeg: FLAC, ALAC, MP3, AAC, OPUS, VORBIS |
+| `--keep-original` / `--replace-original` | Keep the original next to the conversion, or delete it after the converted file is verified |
+| `-m`, `--mp3-320` | Preset: an MP3 320 kbps copy; cannot be combined with `--convert` |
+| `--dry-run` | Show the planned paths without downloading |
+
+Defaults come from the settings (see [Configuration](#configuration)); options override them for one run. The run ends with a summary table, or with the report as JSON for `-f json`.
+
+Press Ctrl-C once to stop gracefully: running tracks are cancelled, temporary files removed, and the partial report printed (exit code 130). A second Ctrl-C cancels at once.
+
+### search
+
+```bash
+uyerip search album "dark side of the moon" --limit 5
+uyerip search artist "pink floyd"
+uyerip -f json search track "money"
+uyerip search album "dark side" --refs | uyerip download   # one kind:id per line
+```
+
+Kinds are `track`, `album`, `artist`, and `playlist`. The table shows the ID, title, artist, year or quality, and URL. `--refs` cannot be combined with `-f json`.
+
+### auth
+
+```bash
+uyerip auth login [--open]      # prints a URL and a code on stderr, then waits for approval
+uyerip auth import-desktop      # macOS: use the signed-in Tidal Desktop app's session
+uyerip auth status              # always exits 0; shows whether a session is stored
+uyerip auth logout
+```
+
+### history and failed
+
+```bash
+uyerip history list --limit 20
+uyerip history forget 123 456       # download these tracks again next time
+uyerip failed list
+uyerip failed retry [-q LOW] [-o DIR] [--convert ...] [-m] [--dry-run]
+uyerip failed clear [REF...]        # all failures when no reference is given
+```
+
+`failed retry` downloads every recorded failure again; references that succeed leave the list. Both commands read the SQLite history (`UYERIP_DATABASE__*`); with `UYERIP_DATABASE__ENABLED=false` they are empty.
+
+### config
+
+```bash
+uyerip config show                  # effective settings; secrets are masked
+uyerip -f json config show
+uyerip config path                  # config file, .env, session file, database, log directory
+```
+
+### Exit codes
+
+| Code | Meaning |
+|------|---------|
+| 0 | Success |
+| 1 | Other expected failure |
+| 2 | Invalid input, invalid configuration, or a usage error |
+| 3 | Some tracks failed (the others completed) |
+| 4 | Not logged in or the session was rejected |
+| 5 | Tidal API error after retries |
+| 6 | ffmpeg missing (conversion requested) |
+| 7 | An audio file could not be tagged or converted |
+| 8 | The history database cannot be opened |
+| 130 | Cancelled with Ctrl-C |
+
+With `-f json`, errors are JSON objects on stderr and stdout stays empty (a `download` that fails partway still prints its report).
+
 ## Global CLI Flags
 
 The root app exposes flags available to every subcommand:
@@ -193,15 +292,18 @@ src/
     ├── main.py              # entry point
     ├── cli/
     │   ├── app.py           # root Typer app (--verbose, --output-format, --version, --authors)
-    │   ├── context.py       # AppContext stored in ctx.obj
+    │   ├── context.py       # AppContext (settings, console, output format, runtime factory)
     │   ├── errors.py        # ServiceError → stderr message and exit code
+    │   ├── execution.py     # run a command's async work; Ctrl-C handling
+    │   ├── input.py         # references from arguments, a file, or stdin
+    │   ├── options.py       # option definitions shared by download and failed retry
+    │   ├── reporting.py     # Rich progress sink and report rendering
     │   ├── callbacks/       # eager option callbacks (--version, --authors)
-    │   └── commands/
-    │       └── completion.py # shell completion sub-app
+    │   └── commands/        # download, search, auth, history, failed, config, completion
     ├── adapters/            # external systems (Tidal API, files, tagging, SQLite, ffmpeg)
     │   └── tidal/
     ├── config/              # Settings sections and the TOML source
-    ├── runtime/             # composition root shared by all interfaces
+    ├── runtime/             # composition root shared by all interfaces: Runtime, options, cancel token
     ├── services/            # use cases and ServiceError; no Typer, Rich, or settings
     └── utils/
         ├── console.py       # singleton Rich Console
