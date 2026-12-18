@@ -1,4 +1,6 @@
-from typing import ClassVar
+from typing import ClassVar, Final
+
+LOGIN_HINT: Final = "run 'uyerip auth login' or 'uyerip auth import-desktop'"
 
 
 class ServiceError(Exception):

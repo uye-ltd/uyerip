@@ -62,6 +62,4 @@ The pages below are generated from public objects in `src/uyerip/`.
 | `uyerip.utils.output` | Render text or JSON command output |
 | `uyerip.utils.stdin` | Read piped stdin |
 | `uyerip.utils.format` | Define the Rich theme |
-| `uyerip.utils.emoji` | Define console emoji |
 | `uyerip.utils.progress` | Create Rich progress bars |
-| `uyerip.utils.misc` | Locate the project root |

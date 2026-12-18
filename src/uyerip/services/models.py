@@ -12,7 +12,7 @@ from uyerip.services.errors import InvalidInputError
 TIDAL_BROWSE_URL: Final = "https://tidal.com/browse"
 
 _NUMERIC_ID: Final = re.compile(r"\d+")
-_UUID: Final = re.compile(r"[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}", re.IGNORECASE)
+UUID_PATTERN: Final = re.compile(r"[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}", re.IGNORECASE)
 _MIX_ID: Final = re.compile(r"[0-9a-z]+", re.IGNORECASE)
 
 
@@ -103,7 +103,7 @@ class ItemRef:
 def _valid_id(kind: ItemKind, item_id: str) -> bool:
     match kind:
         case ItemKind.PLAYLIST:
-            return _UUID.fullmatch(item_id) is not None
+            return UUID_PATTERN.fullmatch(item_id) is not None
         case ItemKind.MIX:
             return _MIX_ID.fullmatch(item_id) is not None
         case ItemKind.FAVORITES:

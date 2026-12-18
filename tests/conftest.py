@@ -6,7 +6,7 @@ from pathlib import Path
 import pytest
 import structlog
 
-from uyerip.utils.console import get_console
+from uyerip.utils.console import reset_console
 
 
 def pytest_addoption(parser: pytest.Parser) -> None:
@@ -55,11 +55,11 @@ def restore_logging() -> Iterator[None]:
 
 
 @pytest.fixture(autouse=True)
-def reset_console() -> Iterator[None]:
-    """Build a fresh console for each test from its own environment."""
-    get_console.cache_clear()
+def fresh_console() -> Iterator[None]:
+    """Drop the shared console around each test."""
+    reset_console()
     yield
-    get_console.cache_clear()
+    reset_console()
 
 
 @pytest.fixture

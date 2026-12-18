@@ -1,14 +1,14 @@
 import asyncio
 from collections.abc import Callable
-from datetime import UTC, datetime, timedelta
+from datetime import datetime, timedelta
 from typing import Final, Protocol
 
-from uyerip.services.errors import AuthRequiredError
+from uyerip.adapters.tidal.http import utcnow
+from uyerip.services.errors import LOGIN_HINT, AuthRequiredError
 from uyerip.services.models import TidalSession
 from uyerip.services.ports import AuthGateway, SessionStore
 
 REFRESH_MARGIN: Final = timedelta(minutes=10)
-LOGIN_HINT: Final = "run 'uyerip auth login' or 'uyerip auth import-desktop'"
 
 
 class InterProcessLock(Protocol):
@@ -21,10 +21,6 @@ class InterProcessLock(Protocol):
     def release(self) -> None:
         """Release the lock."""
         ...
-
-
-def _utcnow() -> datetime:
-    return datetime.now(UTC)
 
 
 class TidalSessionManager:
@@ -41,7 +37,7 @@ class TidalSessionManager:
         lock: Callable[[], InterProcessLock],
         *,
         margin: timedelta = REFRESH_MARGIN,
-        now: Callable[[], datetime] = _utcnow,
+        now: Callable[[], datetime] = utcnow,
     ) -> None:
         self._store = store
         self._auth = auth

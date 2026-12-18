@@ -1,7 +1,7 @@
 # CLI
 
 - `cli` holds the Typer apps and is the only layer besides `main` that loads settings. Commands are thin adapters: read input, call the runtime, render the result. See [the invocation flow](../../../architecture.md#an-invocation-through-the-layers).
-- `src/uyerip/main.py` is the `uyerip` console script (`uyerip.main:main`): it loads `Settings` (invalid configuration exits with code 2), calls `setup_logging(settings.log)` and `get_console()`, then `app()`.
+- `src/uyerip/main.py` is the `uyerip` console script (`uyerip.main:main`): it loads `Settings` (invalid configuration exits with code 2), calls `setup_logging(settings.log)` and `configure_console(settings.console)`, then `app()`.
 - `cli/app.py` defines the root Typer app, registers `download` and `search` (plain commands) and the groups `auth`, `history`, `failed`, `config`, and `completion`, and declares the global options (`--version`, `--authors`, `--verbose`, `--output-format`). The root callback stores an `AppContext` (`cli/context.py`: settings, console, output format, runtime factory) in `ctx.obj`; commands read it with `get_app_context(ctx)`. `--verbose` lowers the root logger and its handlers to `DEBUG`.
 - `cli/callbacks/` holds eager option callbacks that print metadata and exit.
 - `cli/commands/` holds one module per command or group. Each group file creates its own Typer sub-app; `download` and `search` export a function that `app.py` registers with `app.command(name)(function)`. Command modules do not import each other (import-linter contract).

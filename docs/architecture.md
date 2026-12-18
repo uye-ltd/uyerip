@@ -28,7 +28,7 @@ import-linter checks the layers (exhaustively per package), the third-party pack
 
 ## An invocation through the layers
 
-1. `main()` loads `Settings`. Invalid configuration is printed to stderr and exits with code 2. It then configures logging from `settings.log`.
+1. `main()` loads `Settings`. Invalid configuration is printed to stderr and exits with code 2. It then configures logging from `settings.log` and the console from `settings.console`.
 2. The root callback in `cli/app.py` stores an `AppContext` (settings, console, output format, runtime factory) in `ctx.obj`. Commands read it with `get_app_context(ctx)`.
 3. A command resolves its input (arguments, `-i FILE`, piped stdin) and builds the options with `resolve_options(settings, overrides)`. Input errors end here with exit code 2.
 4. `run_command()` opens `build_runtime(settings)` inside `asyncio.run` and calls the command's `work(runtime, cancel)`. The runtime creates the HTTP client, adapters, session store, and ledger on first use and wires them into the `services` use case; Ctrl-C sets the cancel token.

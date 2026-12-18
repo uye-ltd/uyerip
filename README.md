@@ -339,15 +339,13 @@ src/
     ├── runtime/             # composition root shared by all interfaces: Runtime, options, cancel token
     ├── services/            # use cases and ServiceError; no Typer, Rich, or settings
     └── utils/
-        ├── console.py       # singleton Rich Console
+        ├── console.py       # singleton Rich Console, configured by main
         ├── log.py           # structlog setup (ConsoleRenderer dev / JSON prod)
         ├── output.py        # OutputFormat enum, render_output(), echo_json()
-        ├── stdin.py         # is_stdin_piped(), read_stdin_if_piped(), iter_stdin_lines()
+        ├── stdin.py         # is_stdin_piped(), read_stdin_if_piped()
         ├── meta.py          # distribution metadata at runtime
         ├── format.py        # Rich Theme
-        ├── emoji.py         # Emoji StrEnum
-        ├── progress.py      # Rich Progress bar factory
-        └── misc.py          # find_project_root()
+        └── progress.py      # Rich Progress bar factory
 tests/                       # mirrors the package; integration/ holds opt-in --live tests
 ```
 

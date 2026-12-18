@@ -1,6 +1,6 @@
 import json
 from collections.abc import Callable
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -94,6 +94,7 @@ async def test_login_flow_stores_the_session(tmp_path: Path) -> None:
 
         assert login.user_code == "ABCDE"
         assert session.user_id == "1001"
+        assert session.expires_at == NOW + timedelta(seconds=604800)
         assert runtime.store.load() == session
 
 

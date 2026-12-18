@@ -138,10 +138,6 @@ class FakeCatalog:
         await self._call(f"get_mix_tracks:{mix_id}")
         return self.mixes[mix_id][1]
 
-    async def get_artist(self, artist_id: str) -> Artist:
-        await self._call(f"get_artist:{artist_id}")
-        return ARTIST
-
     async def get_artist_albums(
         self,
         artist_id: str,

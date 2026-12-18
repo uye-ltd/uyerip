@@ -21,12 +21,6 @@ def check_status(response: httpx.Response, what: str) -> None:
         raise TidalApiError(f"{what} returned HTTP {response.status_code}")
 
 
-def backoff_delay(policy: RetryPolicy, attempt: int) -> float:
-    """Exponential delay for a zero-based attempt, capped and jittered by a factor of 0.5 to 1."""
-    delay = min(policy.max_delay, policy.base_delay * 2.0**attempt)
-    return delay * (0.5 + policy.jitter() / 2)
-
-
 async def retry_transient[T](
     operation: Callable[[], Awaitable[T]],
     policy: RetryPolicy,
@@ -46,7 +40,7 @@ async def retry_transient[T](
                 raise TidalApiError(
                     f"{what} failed after {attempt + 1} attempts: {error!r}"
                 ) from error
-            delay = backoff_delay(policy, attempt)
+            delay = policy.delay(attempt)
             log.warning(
                 "download failed, retrying",
                 what=what,

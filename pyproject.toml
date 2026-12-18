@@ -282,7 +282,7 @@ exhaustive = true
 name = "Utility modules layers"
 type = "layers"
 containers = ["uyerip.utils"]
-layers = ["output | progress", "console", "format | log | meta | misc | stdin | emoji"]
+layers = ["output | progress", "console", "format | log | meta | stdin"]
 exhaustive = true
 
 [[tool.importlinter.contracts]]

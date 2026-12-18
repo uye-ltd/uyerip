@@ -18,17 +18,16 @@ from uyerip.adapters.tidal.schemas import (
     artist_hit,
     playlist_hit,
     to_album,
-    to_artist,
     to_credits,
     to_lyrics,
     to_playlist,
     to_track,
     track_hit,
 )
+from uyerip.services.concurrency import gather_all
 from uyerip.services.errors import InvalidInputError, NotFoundError, TidalApiError
 from uyerip.services.models import (
     Album,
-    Artist,
     Credits,
     FavoritesKind,
     ItemKind,
@@ -118,11 +117,6 @@ class TidalCatalog:
         """Fetch all tracks of a mix in order."""
         return await self._item_tracks(f"mixes/{mix_id}/items")
 
-    async def get_artist(self, artist_id: str) -> Artist:
-        """Fetch one artist."""
-        data = await self._api.get(f"artists/{artist_id}")
-        return to_artist(_validate(ArtistModel, data, f"artist {artist_id}"))
-
     async def get_artist_albums(
         self,
         artist_id: str,
@@ -198,15 +192,10 @@ class TidalCatalog:
         """Fetch every page: the first, then the rest concurrently, in order."""
         first = await self._page(path, params, 0)
         offsets = range(PAGE_SIZE, first.total, PAGE_SIZE)
-        try:
-            async with asyncio.TaskGroup() as group:
-                tasks = [group.create_task(self._page(path, params, offset)) for offset in offsets]
-        except ExceptionGroup as errors:
-            # Report the first failed page as a plain error, as for a single request.
-            raise errors.exceptions[0] from errors
+        pages = await gather_all(self._page(path, params, offset) for offset in offsets)
         items = list(first.items)
-        for task in tasks:
-            items.extend(task.result().items)
+        for page in pages:
+            items.extend(page.items)
         return items
 
     async def _page(self, path: str, params: Params | None, offset: int) -> Page:

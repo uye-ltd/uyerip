@@ -146,17 +146,11 @@ async def test_artist_and_albums(make_api: MakeApi, load_fixture: Load) -> None:
         items = [single, album] if request.url.params.get("filter") == "EPSANDSINGLES" else [album]
         return paged(items)(request)
 
-    catalog = TidalCatalog(
-        make_api(
-            router({"artists/7000001": load_fixture("artist"), "artists/7000001/albums": albums})
-        )
-    )
+    catalog = TidalCatalog(make_api(router({"artists/7000001/albums": albums})))
 
-    artist = await catalog.get_artist("7000001")
     full = await catalog.get_artist_albums("7000001", include_eps_singles=True)
     main = await catalog.get_artist_albums("7000001", include_eps_singles=False)
 
-    assert artist.name == "Example Artist"
     assert [item.id for item in full] == ["80000001", "80000002"]
     assert [item.id for item in main] == ["80000001"]
 

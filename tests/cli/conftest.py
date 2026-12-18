@@ -4,7 +4,7 @@ from pathlib import Path
 
 import pytest
 
-from uyerip.config import Settings
+from uyerip.config import ConsoleSettings, Settings
 from uyerip.runtime import Runtime
 from uyerip.services.auth import AuthStatus
 from uyerip.services.jobs import DownloadOptions, DownloadRequest
@@ -22,6 +22,7 @@ from uyerip.services.models import (
     TrackOutcome,
 )
 from uyerip.services.ports import CancelToken, ProgressSink
+from uyerip.utils.console import configure_console
 
 NOW = datetime(2026, 12, 18, 12, 0, tzinfo=UTC)
 LOGIN = DeviceLogin(
@@ -173,6 +174,6 @@ def fake(monkeypatch: pytest.MonkeyPatch) -> FakeRuntime:
 
 
 @pytest.fixture(autouse=True)
-def wide_console(monkeypatch: pytest.MonkeyPatch) -> None:
+def wide_console(fresh_console: None) -> None:
     """Keep Rich tables on one line."""
-    monkeypatch.setenv("UYERIP_CONSOLE__WIDTH", "200")
+    configure_console(ConsoleSettings(width=200))

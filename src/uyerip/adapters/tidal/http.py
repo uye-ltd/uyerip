@@ -11,6 +11,7 @@ import httpx
 from uyerip.adapters.tidal.limiter import Sleep, TokenBucket
 from uyerip.adapters.tidal.schemas import ApiError
 from uyerip.services.errors import (
+    LOGIN_HINT,
     AssetNotReadyError,
     AuthRequiredError,
     NotFoundError,
@@ -42,7 +43,8 @@ def build_client(*, connect_timeout: float, read_timeout: float) -> httpx.AsyncC
     return httpx.AsyncClient(timeout=timeout, follow_redirects=True)
 
 
-def _utcnow() -> datetime:
+def utcnow() -> datetime:
+    """Return the current UTC time; the default clock of the Tidal adapters."""
     return datetime.now(UTC)
 
 
@@ -55,7 +57,12 @@ class RetryPolicy:
     max_delay: float = 60.0
     sleep: Sleep = asyncio.sleep
     jitter: Callable[[], float] = random.random
-    now: Now = _utcnow
+    now: Now = utcnow
+
+    def delay(self, attempt: int) -> float:
+        """Exponential delay for a zero-based attempt, capped, with jitter of a factor 0.5 to 1."""
+        delay = min(self.max_delay, self.base_delay * 2.0**attempt)
+        return delay * (0.5 + self.jitter() / 2)
 
 
 class TidalHttp:
@@ -93,7 +100,7 @@ class TidalHttp:
             except httpx.TransportError as error:
                 if attempt >= self._retry.max_retries:
                     raise TidalApiError(f"Network error from Tidal: {error!r}") from error
-                delay = self._backoff(attempt)
+                delay = self._retry.delay(attempt)
                 log.warning(
                     "tidal request failed, retrying",
                     method=method,
@@ -109,7 +116,7 @@ class TidalHttp:
                     raise TidalApiError(
                         f"Tidal returned HTTP {response.status_code} after {attempt + 1} attempts"
                     )
-                delay = self._retry_after(response) or self._backoff(attempt)
+                delay = self._retry_after(response) or self._retry.delay(attempt)
                 log.warning(
                     "tidal request throttled or failed, retrying",
                     method=method,
@@ -120,11 +127,6 @@ class TidalHttp:
                 )
             await self._retry.sleep(delay)
             attempt += 1
-
-    def _backoff(self, attempt: int) -> float:
-        policy = self._retry
-        delay = min(policy.max_delay, policy.base_delay * 2.0**attempt)
-        return delay * (0.5 + policy.jitter() / 2)
 
     def _retry_after(self, response: httpx.Response) -> float | None:
         value = response.headers.get("Retry-After")
@@ -183,10 +185,7 @@ class TidalApi:
             session = await self._credentials.refresh(session)
             response = await self._send(path, params, session)
             if response.status_code == httpx.codes.UNAUTHORIZED and _is_token_error(response):
-                raise AuthRequiredError(
-                    "Tidal rejected the session; run 'uyerip auth login' "
-                    "or 'uyerip auth import-desktop'"
-                )
+                raise AuthRequiredError(f"Tidal rejected the session; {LOGIN_HINT}")
         _raise_for_status(response, path)
         try:
             return response.json()

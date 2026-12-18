@@ -9,6 +9,7 @@ from typing import Final
 
 from uyerip.services.concurrency import TaskCache, first_error, until_cancelled
 from uyerip.services.errors import (
+    LOGIN_HINT,
     AssetNotReadyError,
     AuthRequiredError,
     DownloadIncompleteError,
@@ -72,7 +73,7 @@ COVER_CACHE_SIZE: Final = 32
 
 PLAYBACK_DENIED: Final = (
     "Tidal refused playback for this session's client (401 subStatus 4005 on every quality); "
-    "run 'uyerip auth import-desktop' or log in with another client via "
+    f"{LOGIN_HINT}, or log in with another client via "
     "UYERIP_TIDAL__CLIENT_ID and UYERIP_TIDAL__CLIENT_SECRET"
 )
 

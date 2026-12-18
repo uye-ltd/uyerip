@@ -160,6 +160,13 @@ async def test_backoff_is_capped(sleep: RecordingSleep) -> None:
     assert sleep.delays == [0.5, 1.0, 1.5, 1.5]
 
 
+def test_retry_policy_delay_doubles_and_is_capped() -> None:
+    policy = RetryPolicy(base_delay=1.0, max_delay=3.0, jitter=lambda: 1.0)
+
+    assert [policy.delay(attempt) for attempt in range(4)] == [1.0, 2.0, 3.0, 3.0]
+    assert RetryPolicy(jitter=lambda: 0.0).delay(0) == 0.5
+
+
 async def test_transport_timeout_is_retried(http_factory: MakeHttp, sleep: RecordingSleep) -> None:
     handler, requests = sequence(httpx.ReadTimeout("slow"), httpx.Response(200))
 

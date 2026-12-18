@@ -4,7 +4,7 @@ from typing import Final
 from urllib.parse import urlsplit
 
 from uyerip.services.errors import InvalidInputError
-from uyerip.services.models import ItemKind, ItemRef
+from uyerip.services.models import UUID_PATTERN, ItemKind, ItemRef
 
 TIDAL_HOSTS: Final = frozenset(
     {"tidal.com", "www.tidal.com", "listen.tidal.com", "open.tidal.com", "play.tidal.com"}
@@ -14,7 +14,6 @@ URL_KINDS: Final = frozenset(
 )
 
 _SCHEME: Final = re.compile(r"^[a-z][a-z0-9+.-]*://", re.IGNORECASE)
-_UUID: Final = re.compile(r"[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}", re.IGNORECASE)
 
 
 def parse_ref(text: str, default_kind: ItemKind | None = None) -> ItemRef:
@@ -29,7 +28,7 @@ def parse_ref(text: str, default_kind: ItemKind | None = None) -> ItemRef:
         return _parse_url(value)
     if ":" in value:
         return ItemRef.parse(value)
-    if _UUID.fullmatch(value):
+    if UUID_PATTERN.fullmatch(value):
         return ItemRef(ItemKind.PLAYLIST, value.lower())
     if value.isdigit():
         if default_kind is None:

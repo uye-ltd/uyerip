@@ -4,17 +4,15 @@
 
 | Module | Purpose |
 |--------|---------|
-| `utils/console.py` | Singleton Rich `Console` with theming, built from `ConsoleSettings`; `build_console(settings, stderr=True)` builds a stderr console for progress bars |
+| `utils/console.py` | Singleton Rich `Console` with theming; `configure_console(settings)` sets it from `ConsoleSettings`, `get_console()` falls back to the defaults without reading the environment; `build_console(settings, stderr=True)` builds a stderr console for progress bars |
 | `utils/log.py` | structlog setup; console and file handlers configured from `LogSettings` |
 | `utils/output.py` | `OutputFormat` enum; `render_output()`, `echo_json()`, and `error_json()` helpers |
-| `utils/stdin.py` | `is_stdin_piped()`, `read_stdin_if_piped()`, `iter_stdin_lines()` |
+| `utils/stdin.py` | `is_stdin_piped()`, `read_stdin_if_piped()` |
 | `utils/meta.py` | Reads distribution metadata at runtime; scans `direct_url.json` for editable-install compat |
 | `utils/format.py` | Rich `Theme` with `info`/`warning`/`danger` styles |
-| `utils/emoji.py` | `Emoji` StrEnum for consistent emoji usage |
-| `utils/progress.py` | Rich `Progress` bar wired to the project console |
-| `utils/misc.py` | `find_project_root()` helper |
+| `utils/progress.py` | Rich `Progress` bar that takes the console as an argument |
 
-- `get_console()` and `get_project_meta()` cache their results; tests clear the console cache.
+- `get_project_meta()` caches its result; `get_console()` returns the console set by `configure_console()` (called from `main`) or one built from default `ConsoleSettings`; tests call `reset_console()`.
 - JSON output goes to stdout through `render_output()`/`echo_json()`; diagnostics go to stderr. See the [output and stdin notes](../../../notes.md#output-format-pattern).
 
 ## Logging

@@ -5,9 +5,9 @@ import httpx
 import pytest
 from PIL import Image
 
-from uyerip.adapters.artwork import TidalArtwork, resize_jpeg, save_cover
+from uyerip.adapters.artwork import TidalArtwork, save_cover
 from uyerip.adapters.tidal.http import RetryPolicy
-from uyerip.services.errors import InvalidInputError, MediaError, TidalApiError
+from uyerip.services.errors import InvalidInputError, TidalApiError
 
 COVER = "1a2b3c4d-1111-2222-3333-444455556666"
 
@@ -74,22 +74,6 @@ async def test_invalid_arguments(retry: RetryPolicy, cover_id: str, size: int) -
 
     with pytest.raises(InvalidInputError):
         await artwork.get_cover(cover_id, size)
-
-
-def test_resize_keeps_aspect_and_never_upscales() -> None:
-    output = io.BytesIO()
-    Image.new("RGB", (400, 200), "blue").save(output, format="JPEG")
-
-    smaller = resize_jpeg(output.getvalue(), 100)
-    unchanged = resize_jpeg(output.getvalue(), 800)
-
-    assert Image.open(io.BytesIO(smaller)).size == (100, 50)
-    assert unchanged == output.getvalue()
-
-
-def test_resize_rejects_garbage() -> None:
-    with pytest.raises(MediaError, match="cannot be read"):
-        resize_jpeg(b"not an image", 100)
 
 
 def test_save_cover_is_atomic(tmp_path: Path) -> None:

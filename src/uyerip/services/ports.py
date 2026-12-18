@@ -6,7 +6,6 @@ from typing import Protocol
 from uyerip.services.jobs import ConversionOptions, DownloadRequest, ProgressEvent
 from uyerip.services.models import (
     Album,
-    Artist,
     Credits,
     DeviceLogin,
     DownloadRecord,
@@ -64,9 +63,6 @@ class Catalog(Protocol):
 
     async def get_mix_tracks(self, mix_id: str) -> Sequence[Track]:
         """Fetch all tracks of a mix in order."""
-
-    async def get_artist(self, artist_id: str) -> Artist:
-        """Fetch one artist."""
 
     async def get_artist_albums(
         self,

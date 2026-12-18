@@ -182,7 +182,7 @@ class Runtime:
         return self._client
 
     def _retry(self) -> RetryPolicy:
-        return RetryPolicy(max_retries=self.settings.downloads.max_retries)
+        return RetryPolicy(max_retries=self.settings.downloads.max_retries, now=self.clock.now)
 
     def _tidal_stack(self) -> _Tidal:
         if self._tidal is None:
@@ -203,8 +203,14 @@ class Runtime:
                     if credentials.client_secret
                     else None
                 ),
+                now=self.clock.now,
             )
-            sessions = TidalSessionManager(self.store, tidal_auth, self.store.lock)
+            sessions = TidalSessionManager(
+                self.store,
+                tidal_auth,
+                self.store.lock,
+                now=self.clock.now,
+            )
             api = TidalApi(http, sessions, country_code=credentials.country_code)
             self._tidal = _Tidal(tidal_auth, TidalCatalog(api), TidalStreams(api))
         return self._tidal

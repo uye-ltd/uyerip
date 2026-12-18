@@ -8,7 +8,7 @@ from pathlib import Path
 from types import TracebackType
 from typing import Final, Self
 
-from uyerip.services.errors import AuthRequiredError
+from uyerip.services.errors import LOGIN_HINT, AuthRequiredError
 from uyerip.services.models import TidalSession
 
 SCHEMA_VERSION: Final = 1
@@ -78,10 +78,7 @@ class JsonSessionStore:
         try:
             return _from_dict(json.loads(text))
         except (ValueError, KeyError, TypeError) as error:
-            raise AuthRequiredError(
-                f"Session file {self.path} is corrupt; run 'uyerip auth login' "
-                "or 'uyerip auth import-desktop'"
-            ) from error
+            raise AuthRequiredError(f"Session file {self.path} is corrupt; {LOGIN_HINT}") from error
 
     def save(self, session: TidalSession) -> None:
         """Write the session to a temporary file and replace the old one."""

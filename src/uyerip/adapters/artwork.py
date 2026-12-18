@@ -1,20 +1,16 @@
-import io
-import re
 from pathlib import Path
 from typing import Final
 
 import httpx
-from PIL import Image
 
 from uyerip.adapters.files import atomic_write_bytes
 from uyerip.adapters.tidal.http import RetryPolicy
 from uyerip.adapters.transfer import check_status, retry_transient
-from uyerip.services.errors import InvalidInputError, MediaError
+from uyerip.services.errors import InvalidInputError
 from uyerip.services.jobs import ARTWORK_SIZES
+from uyerip.services.models import UUID_PATTERN
 
 IMAGE_URL: Final = "https://resources.tidal.com/images"
-
-_COVER_ID: Final = re.compile(r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}", re.IGNORECASE)
 
 
 class TidalArtwork:
@@ -26,7 +22,7 @@ class TidalArtwork:
 
     async def get_cover(self, cover_id: str, size_px: int) -> bytes:
         """Return JPEG bytes of a square cover."""
-        if _COVER_ID.fullmatch(cover_id) is None:
+        if UUID_PATTERN.fullmatch(cover_id) is None:
             raise InvalidInputError(f"Invalid cover ID {cover_id!r}")
         if size_px not in ARTWORK_SIZES:
             sizes = ", ".join(map(str, ARTWORK_SIZES))
@@ -43,20 +39,6 @@ class TidalArtwork:
             return response.content
 
         return await retry_transient(attempt, self._retry, what="Cover download")
-
-
-def resize_jpeg(data: bytes, max_px: int) -> bytes:
-    """Scale a JPEG down to fit `max_px` on both edges; never upscale."""
-    try:
-        with Image.open(io.BytesIO(data)) as image:
-            if max(image.size) <= max_px:
-                return data
-            image.thumbnail((max_px, max_px), Image.Resampling.LANCZOS)
-            output = io.BytesIO()
-            image.convert("RGB").save(output, format="JPEG", quality=95)
-    except OSError as error:
-        raise MediaError(f"Cover image cannot be read: {error}") from error
-    return output.getvalue()
 
 
 def save_cover(data: bytes, path: Path) -> None:

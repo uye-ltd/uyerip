@@ -9,7 +9,7 @@ from uyerip.main import CONFIG_ERROR_EXIT_CODE, main
 def test_main_calls_startup_sequence() -> None:
     with (
         patch("uyerip.main.setup_logging") as mock_logging,
-        patch("uyerip.main.get_console") as mock_console,
+        patch("uyerip.main.configure_console") as mock_console,
         patch("uyerip.main.app") as mock_app,
     ):
         main()

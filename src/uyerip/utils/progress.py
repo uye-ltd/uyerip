@@ -1,15 +1,12 @@
 from collections.abc import Callable
-from typing import Literal
 
 from rich.console import Console
 from rich.progress import Progress, ProgressColumn
 
-from uyerip.utils.console import get_console
-
 
 def generate_progress_bar(  # noqa: PLR0913 - mirrors rich.progress.Progress options
     *columns: str | ProgressColumn,
-    console: Literal["internal", "project"] | Console = "project",
+    console: Console,
     auto_refresh: bool = True,
     refresh_per_second: float = 1,
     speed_estimate_period: float = 30.0,
@@ -20,20 +17,10 @@ def generate_progress_bar(  # noqa: PLR0913 - mirrors rich.progress.Progress opt
     disable: bool = False,
     expand: bool = False,
 ) -> Progress:
-    """Build a Rich Progress bar with the project, internal, or supplied console."""
-    resolved_console: Console | None
-    if console == "project":
-        resolved_console = get_console()
-    elif console == "internal":
-        resolved_console = None
-    elif isinstance(console, Console):
-        resolved_console = console
-    else:
-        raise RuntimeError("Incorrect console type")
-
+    """Build a Rich Progress bar on the given console."""
     return Progress(
         *columns,
-        console=resolved_console,
+        console=console,
         auto_refresh=auto_refresh,
         refresh_per_second=refresh_per_second,
         speed_estimate_period=speed_estimate_period,

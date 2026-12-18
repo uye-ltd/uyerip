@@ -1,19 +1,26 @@
 import base64
 from collections.abc import Mapping
-from datetime import UTC, datetime, timedelta
+from datetime import timedelta
 from typing import Final
 
 import httpx
 from pydantic import BaseModel
 
-from uyerip.adapters.tidal.http import API_URL, AUTH_URL, Now, TidalHttp, parse_error
+from uyerip.adapters.tidal.http import (
+    API_URL,
+    AUTH_URL,
+    Now,
+    TidalHttp,
+    parse_error,
+    utcnow,
+)
 from uyerip.adapters.tidal.schemas import (
     DeviceAuthorization,
     SessionModel,
     TokenError,
     TokenResponse,
 )
-from uyerip.services.errors import AuthRequiredError, TidalApiError
+from uyerip.services.errors import LOGIN_HINT, AuthRequiredError, TidalApiError
 from uyerip.services.models import DeviceLogin, TidalSession
 from uyerip.utils.log import get_logger
 
@@ -33,10 +40,6 @@ _PENDING_SUB_STATUS: Final = 1002
 log = get_logger()
 
 
-def _utcnow() -> datetime:
-    return datetime.now(UTC)
-
-
 def _parse[M: BaseModel](model: type[M], response: httpx.Response, what: str) -> M:
     try:
         return model.model_validate(response.json())
@@ -53,7 +56,7 @@ class TidalAuth:
         *,
         client_id: str | None = None,
         client_secret: str | None = None,
-        now: Now = _utcnow,
+        now: Now = utcnow,
     ) -> None:
         self._http = http
         self._client_id = client_id or CLIENT_ID
@@ -106,10 +109,7 @@ class TidalAuth:
     async def refresh(self, session: TidalSession) -> TidalSession:
         """Return a session with a new access token; raises `AuthRequiredError` when refused."""
         if not session.refresh_token:
-            raise AuthRequiredError(
-                "The session has no refresh token; run 'uyerip auth login' "
-                "or 'uyerip auth import-desktop'"
-            )
+            raise AuthRequiredError(f"The session has no refresh token; {LOGIN_HINT}")
         client_id = session.client_id or self._client_id
         response = await self._post(
             "token",
@@ -126,7 +126,7 @@ class TidalAuth:
             httpx.codes.UNAUTHORIZED,
             httpx.codes.FORBIDDEN,
         }:
-            raise AuthRequiredError("Tidal refused the refresh token; run 'uyerip auth login'")
+            raise AuthRequiredError(f"Tidal refused the refresh token; {LOGIN_HINT}")
         if response.is_error:
             raise TidalApiError(f"Tidal token refresh failed (HTTP {response.status_code})")
 
