@@ -38,6 +38,13 @@ class ToolMissingError(ServiceError):
     exit_code = 6
 
 
+class RunCancelledError(ServiceError):
+    """The user cancelled the operation."""
+
+    # Matches the shell convention for SIGINT.
+    exit_code = 130
+
+
 class NotFoundError(ServiceError):
     """An item does not exist; recorded as a failed track, the run continues."""
 

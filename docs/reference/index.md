@@ -16,6 +16,14 @@ The pages below are generated from public objects in `src/uyerip/`.
 | `uyerip.services.naming` | Render and sanitize file and folder names |
 | `uyerip.services.jobs` | Define download options, requests, and progress events |
 | `uyerip.services.ports` | Define the interfaces adapters and interfaces implement |
+| `uyerip.services.concurrency` | Race work against a cancel token and share per-key tasks |
+| `uyerip.services.resolve` | Turn references into track jobs and playlist files |
+| `uyerip.services.download` | Download a request: fallback, tagging, conversion, report |
+| `uyerip.services.failed` | Retry failed references and clear those that succeed |
+| `uyerip.services.search` | Search the catalog with input validation |
+| `uyerip.services.history` | List and edit download history and failures |
+| `uyerip.services.auth` | Log in, import a desktop session, show status, log out |
+| `uyerip.services.worker` | Serve download requests from a job source |
 | `uyerip.adapters.session_store` | Store the Tidal session in a private JSON file with a lock |
 | `uyerip.adapters.files` | Write files atomically and remove files |
 | `uyerip.adapters.transfer` | Retry transient download failures with backoff |

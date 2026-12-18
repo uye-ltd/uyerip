@@ -1,0 +1,69 @@
+import asyncio
+from collections.abc import Awaitable, Callable, Coroutine, Iterable
+from typing import Any
+
+from uyerip.services.errors import RunCancelledError
+from uyerip.services.ports import CancelToken
+
+
+async def until_cancelled[T](work: Awaitable[T], cancel: CancelToken) -> T:
+    """Await `work`; once `cancel` is set, cancel it, wait for its cleanup, and raise.
+
+    Raises `RunCancelledError` when the token wins the race.
+    """
+    if cancel.is_cancelled():
+        if isinstance(work, Coroutine):
+            work.close()
+        raise RunCancelledError("Cancelled")
+
+    task = asyncio.ensure_future(work)
+    waiter = asyncio.ensure_future(cancel.wait())
+    try:
+        await asyncio.wait({task, waiter}, return_when=asyncio.FIRST_COMPLETED)
+    finally:
+        waiter.cancel()
+        if not task.done():
+            task.cancel()
+        await asyncio.gather(task, waiter, return_exceptions=True)
+
+    if task.cancelled():
+        raise RunCancelledError("Cancelled")
+    return task.result()
+
+
+class TaskCache[T]:
+    """Run each keyed coroutine once; concurrent callers of one key share its task."""
+
+    def __init__(self) -> None:
+        self._tasks: dict[str, asyncio.Task[T]] = {}
+
+    async def get(self, key: str, factory: Callable[[], Coroutine[Any, Any, T]]) -> T:
+        """Return the result for `key`, starting `factory()` on the first request."""
+        task = self._tasks.get(key)
+        if task is None:
+            task = asyncio.create_task(factory())
+            self._tasks[key] = task
+
+        # Shielded so that one cancelled caller does not cancel the shared task.
+        return await asyncio.shield(task)
+
+    def close(self) -> None:
+        """Cancel tasks that are still running."""
+        for task in self._tasks.values():
+            task.cancel()
+
+
+def first_error(group: BaseExceptionGroup[BaseException]) -> BaseException:
+    """Return the first leaf exception of a possibly nested group."""
+    error = group.exceptions[0]
+    return first_error(error) if isinstance(error, BaseExceptionGroup) else error
+
+
+async def gather_all[T](works: Iterable[Coroutine[Any, Any, T]]) -> list[T]:
+    """Run coroutines concurrently; on the first error cancel the rest and raise that error."""
+    try:
+        async with asyncio.TaskGroup() as group:
+            tasks = [group.create_task(work) for work in works]
+    except BaseExceptionGroup as errors:
+        raise first_error(errors) from None
+    return [task.result() for task in tasks]

@@ -310,6 +310,7 @@ class TrackJob:
     playlist: PlaylistContext | None = None
     cover_id: str | None = None
     credits: Credits | None = None
+    source: ItemRef | None = None
 
     def path(self, extension: str) -> Path:
         """Final file path for a stream extension such as `flac` or `m4a`."""
@@ -359,11 +360,15 @@ class OutcomeStatus(StrEnum):
     DOWNLOADED = "downloaded"
     SKIPPED = "skipped"
     FAILED = "failed"
+    PLANNED = "planned"
 
 
 @dataclass(frozen=True, slots=True)
 class TrackOutcome:
-    """Result of one track, or of an item that failed to resolve."""
+    """Result of one track, or of an item that failed to resolve.
+
+    `source` is the requested reference the track came from; `warnings` are non-fatal problems.
+    """
 
     ref: ItemRef
     title: str
@@ -372,6 +377,8 @@ class TrackOutcome:
     path: Path | None = None
     extra_paths: tuple[Path, ...] = ()
     quality: Quality | None = None
+    source: ItemRef | None = None
+    warnings: tuple[str, ...] = ()
 
     def to_dict(self) -> dict[str, Any]:
         """Convert to a JSON-compatible dict."""
@@ -384,6 +391,8 @@ class TrackOutcome:
             "path": None if self.path is None else str(self.path),
             "extra_paths": [str(path) for path in self.extra_paths],
             "quality": None if self.quality is None else self.quality.value,
+            "source": None if self.source is None else str(self.source),
+            "warnings": list(self.warnings),
         }
 
     @classmethod
@@ -394,6 +403,7 @@ class TrackOutcome:
         extra_paths = reader.texts("extra_paths")
         if not all(extra_paths):
             raise reader.error("extra_paths", "expected non-empty paths")
+        source = reader.optional_text("source", None)
         return cls(
             ref=ItemRef.parse(reader.text("ref")),
             title=reader.text("title"),
@@ -402,17 +412,20 @@ class TrackOutcome:
             path=reader.optional_path("path"),
             extra_paths=tuple(Path(path) for path in extra_paths),
             quality=reader.optional_choice("quality", Quality),
+            source=None if source is None else ItemRef.parse(source),
+            warnings=reader.texts("warnings", ()),
         )
 
 
 @dataclass(frozen=True, slots=True)
 class RunReport:
-    """Outcomes of one download request."""
+    """Outcomes of one download request; `cancelled` marks a partial report."""
 
     request_id: str
     outcomes: tuple[TrackOutcome, ...]
     started_at: datetime
     finished_at: datetime
+    cancelled: bool = False
 
     def count(self, status: OutcomeStatus) -> int:
         """Number of outcomes with a status."""
@@ -427,6 +440,11 @@ class RunReport:
     def skipped(self) -> int:
         """Number of skipped tracks."""
         return self.count(OutcomeStatus.SKIPPED)
+
+    @property
+    def planned(self) -> int:
+        """Number of tracks planned by a dry run."""
+        return self.count(OutcomeStatus.PLANNED)
 
     @property
     def failed(self) -> int:
@@ -451,8 +469,10 @@ class RunReport:
             "outcomes": [outcome.to_dict() for outcome in self.outcomes],
             "started_at": self.started_at.isoformat(),
             "finished_at": self.finished_at.isoformat(),
+            "cancelled": self.cancelled,
             "downloaded": self.downloaded,
             "skipped": self.skipped,
+            "planned": self.planned,
             "failed": self.failed,
         }
 
@@ -466,6 +486,7 @@ class RunReport:
             outcomes=tuple(TrackOutcome.from_dict(item) for item in reader.items("outcomes")),
             started_at=reader.timestamp("started_at"),
             finished_at=reader.timestamp("finished_at"),
+            cancelled=reader.flag("cancelled", default=False),
         )
 
 

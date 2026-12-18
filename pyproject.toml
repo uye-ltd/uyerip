@@ -270,7 +270,18 @@ exhaustive = true
 name = "Service modules layers"
 type = "layers"
 containers = ["uyerip.services"]
-layers = ["ports", "jobs", "naming | refs", "models", "_serial", "errors"]
+layers = [
+    "failed | worker",
+    "download",
+    "resolve | search | history | auth",
+    "concurrency",
+    "ports",
+    "jobs",
+    "naming | refs",
+    "models",
+    "_serial",
+    "errors",
+]
 exhaustive = true
 
 [[tool.importlinter.contracts]]

@@ -1,4 +1,4 @@
-from collections.abc import AsyncIterator, Callable, Collection, Mapping, Sequence
+from collections.abc import AsyncIterator, Awaitable, Callable, Collection, Mapping, Sequence
 from datetime import datetime
 from pathlib import Path
 from typing import Protocol
@@ -27,6 +27,15 @@ from uyerip.services.models import (
 )
 
 type ByteProgress = Callable[[int, int | None], None]
+
+
+class BlockingRunner(Protocol):
+    """Run a blocking call off the event loop, such as `asyncio.to_thread`."""
+
+    def __call__[**P, R](
+        self, func: Callable[P, R], /, *args: P.args, **kwargs: P.kwargs
+    ) -> Awaitable[R]:
+        """Call `func` and return its result."""
 
 
 class Catalog(Protocol):

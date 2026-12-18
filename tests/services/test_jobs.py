@@ -57,6 +57,7 @@ FULL_OPTIONS = DownloadOptions(
         copy_suffix=".opus",
     ),
     dry_run=True,
+    max_concurrent=2,
     naming=NamingOptions(album_folder="{album}", ascii_only=True, max_name_bytes=100),
     artwork=ArtworkOptions(embed=False, embed_px=640, save=False, save_px=320, file_name="f.jpg"),
     metadata=MetadataOptions(write_lrc=False, exclude_tags=("COMMENT",)),
@@ -98,6 +99,7 @@ def test_codecs_and_defaults_match_config() -> None:
         **config.MetadataSettings().model_dump() | {"exclude_tags": ()}
     )
     assert ArtistOptions() == ArtistOptions(**config.ArtistSettings().model_dump())
+    assert DownloadOptions().max_concurrent == config.DownloadSettings().max_concurrent
 
 
 @pytest.mark.parametrize(
@@ -203,6 +205,7 @@ def _request_dict(**change: object) -> dict[str, Any]:
         (_request_dict(options=[]), "expected an object"),
         (_request_dict(options={"quality": "HI_RES"}), "options.quality"),
         (_request_dict(options={"force": "yes"}), "expected a boolean"),
+        (_request_dict(options={"max_concurrent": 0}), "max_concurrent must be positive"),
         (_request_dict(options={"output_dir": ""}), "non-empty path"),
         (_request_dict(options={"conversion": {"codec": "WAV"}}), "conversion.codec"),
         (_request_dict(options={"conversion": {"sample_rate": "x"}}), "expected an integer"),

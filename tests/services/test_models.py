@@ -1,3 +1,4 @@
+from dataclasses import replace
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 
@@ -156,9 +157,10 @@ def test_report_counts() -> None:
         OutcomeStatus.DOWNLOADED,
         OutcomeStatus.SKIPPED,
         OutcomeStatus.FAILED,
+        OutcomeStatus.PLANNED,
     )
 
-    assert (report.downloaded, report.skipped, report.failed) == (2, 1, 1)
+    assert (report.downloaded, report.skipped, report.failed, report.planned) == (2, 1, 1, 1)
     assert not report.ok
     assert report.duration == timedelta(seconds=5)
     assert _report(OutcomeStatus.SKIPPED).ok
@@ -172,16 +174,29 @@ def test_outcome_round_trip() -> None:
         path=Path("/music/a.flac"),
         extra_paths=(Path("/music/a.mp3"),),
         quality=Quality.LOSSLESS,
+        source=ItemRef(ItemKind.ALBUM, "9"),
+        warnings=("Cover not saved",),
     )
 
     assert TrackOutcome.from_dict(outcome.to_dict()) == outcome
 
 
+def test_outcome_and_report_from_dict_default_optional_keys() -> None:
+    outcome = TrackOutcome(ItemRef(ItemKind.TRACK, "1"), "Song", OutcomeStatus.SKIPPED)
+    data = outcome.to_dict()
+    del data["source"], data["warnings"]
+    report = _report().to_dict()
+    del report["cancelled"]
+
+    assert TrackOutcome.from_dict(data) == outcome
+    assert not RunReport.from_dict(report).cancelled
+
+
 def test_report_round_trip() -> None:
-    report = _report(OutcomeStatus.FAILED, OutcomeStatus.SKIPPED)
+    report = replace(_report(OutcomeStatus.FAILED, OutcomeStatus.SKIPPED), cancelled=True)
     data = report.to_dict()
 
-    assert data["failed"] == 1
+    assert (data["failed"], data["planned"], data["cancelled"]) == (1, 0, True)
     assert RunReport.from_dict(data) == report
 
 
@@ -190,7 +205,9 @@ def test_report_round_trip() -> None:
     [
         ({"schema_version": 2}, "unsupported schema_version"),
         ({"schema_version": True}, "unsupported schema_version"),
-        ({"status": "lost"}, "expected one of downloaded, skipped, failed"),
+        ({"status": "lost"}, "expected one of downloaded, skipped, failed, planned"),
+        ({"source": "album:x"}, "Invalid album ID"),
+        ({"warnings": [1]}, "list of strings"),
         ({"ref": "track:x"}, "Invalid track ID"),
         ({"title": 1}, "expected a string"),
         ({"reason": 3}, "expected a string"),

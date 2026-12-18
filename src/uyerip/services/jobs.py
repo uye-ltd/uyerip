@@ -158,10 +158,15 @@ class DownloadOptions:
     write_m3u8: bool = True
     conversion: ConversionOptions | None = None
     dry_run: bool = False
+    max_concurrent: int = 6
     naming: NamingOptions = field(default_factory=NamingOptions)
     artwork: ArtworkOptions = field(default_factory=ArtworkOptions)
     metadata: MetadataOptions = field(default_factory=MetadataOptions)
     artist: ArtistOptions = field(default_factory=ArtistOptions)
+
+    def __post_init__(self) -> None:
+        if self.max_concurrent < 1:
+            raise InvalidInputError(f"max_concurrent must be positive, got {self.max_concurrent}")
 
     def to_dict(self) -> dict[str, Any]:
         """Convert to a JSON-compatible dict."""
@@ -176,6 +181,7 @@ class DownloadOptions:
             "write_m3u8": self.write_m3u8,
             "conversion": None if self.conversion is None else self.conversion.to_dict(),
             "dry_run": self.dry_run,
+            "max_concurrent": self.max_concurrent,
             "naming": _naming_to_dict(self.naming),
             "artwork": _artwork_to_dict(self.artwork),
             "metadata": _metadata_to_dict(self.metadata),
@@ -198,6 +204,7 @@ class DownloadOptions:
             write_m3u8=reader.flag("write_m3u8", base.write_m3u8),
             conversion=_conversion_from(reader, base.conversion),
             dry_run=reader.flag("dry_run", base.dry_run),
+            max_concurrent=reader.integer("max_concurrent", base.max_concurrent),
             naming=_naming_from(reader, base.naming),
             artwork=_artwork_from(reader, base.artwork),
             metadata=_metadata_from(reader, base.metadata),
