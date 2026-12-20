@@ -10,6 +10,8 @@ from uyerip.services.errors import InvalidInputError
 from uyerip.services.models import (
     Album,
     AlbumType,
+    ItemKind,
+    ItemRef,
     Playlist,
     PlaylistContext,
     PlaylistLayout,
@@ -65,6 +67,63 @@ RESERVED_NAMES: Final = frozenset(
 )
 
 _FORBIDDEN_CHARS: Final = re.compile(r'[/\\:*?"<>|]')
+
+
+LAYOUT_FIELDS: Final = (
+    TRACK_FIELDS | PLAYLIST_FIELDS | {"ext", "codec", "sequence", "playlist_position"}
+)
+LAYOUT_CONDITIONS: Final = frozenset(
+    {"source", "release_type", "playlist_layout", "multi_disc", "quality", "ext", "codec"}
+)
+_SEQUENCE_PREFIX: Final = re.compile(r"^\{sequence(?::0?[1-9][0-9]*d)?\}(?=[ ._\-])")
+
+
+def validate_path_template(template: str) -> str:
+    """Validate a relative path template one component at a time."""
+    parts = template.split("/")
+    if any(
+        part in {"", ".", ".."} or "\\" in part or ":" in part.split("{", 1)[0] for part in parts
+    ):
+        raise InvalidInputError(f"Invalid relative path template: {template!r}")
+    for part in parts:
+        validate_template(part, LAYOUT_FIELDS)
+    if "{sequence" in template and (
+        "{sequence" in "/".join(parts[:-1])
+        or _SEQUENCE_PREFIX.match(parts[-1]) is None
+        or parts[-1].count("{sequence") > 1
+    ):
+        raise InvalidInputError("sequence must start the file name and be followed by a separator")
+    return template
+
+
+@dataclass(frozen=True, slots=True)
+class LayoutRule:
+    """A path template selected when every condition matches."""
+
+    track: str
+    when: tuple[tuple[str, str | bool], ...] = ()
+
+    def __post_init__(self) -> None:
+        validate_path_template(self.track)
+        for key, value in self.when:
+            if key not in LAYOUT_CONDITIONS or (key == "multi_disc") != isinstance(value, bool):
+                raise InvalidInputError(f"Invalid layout condition: {key}={value!r}")
+
+
+@dataclass(frozen=True, slots=True)
+class LayoutOptions:
+    """Built-in layout, user templates, and single numbering policy."""
+
+    enabled: bool = False
+    track: str | None = None
+    rules: tuple[LayoutRule, ...] = ()
+    singles_numbering: str = "append"
+
+    def __post_init__(self) -> None:
+        if self.track is not None:
+            validate_path_template(self.track)
+        if self.singles_numbering not in {"append", "chronological"}:
+            raise InvalidInputError(f"Unknown singles numbering: {self.singles_numbering!r}")
 
 
 @dataclass(frozen=True, slots=True)
@@ -256,12 +315,80 @@ def track_location(
     return directory, component(name, options, reserve=STEM_RESERVE_BYTES + extra_reserve)
 
 
-def m3u8_path(
-    root: Path, playlist: Playlist, options: NamingOptions, layout: PlaylistLayout
-) -> Path:
-    """Playlist file: inside the playlist folder (`folder`) or in `root` (`library`)."""
-    name = render(options.playlist_folder, playlist_fields(playlist))
-    directory = (
-        root if layout is PlaylistLayout.LIBRARY else playlist_directory(root, playlist, options)
+def layout_source(source: ItemRef | None) -> str:
+    """Return the layout rule source key for a request."""
+    if source is None:
+        return ""
+    return str(source) if source.kind is ItemKind.FAVORITES else source.kind.value
+
+
+# Placement, format and sequence can vary independently during download.
+
+
+def layout_path(  # noqa: PLR0913
+    root: Path,
+    placement: TrackPlacement,
+    naming: NamingOptions,
+    layout: LayoutOptions,
+    *,
+    source: str,
+    extension: str,
+    codec: str | None = None,
+    sequence: int = 0,
+    reserve: int = 0,
+) -> tuple[Path, bool]:
+    """Render the path stem and indicate whether it uses folder sequencing."""
+    context = placement.playlist
+    folder = context is not None and context.layout is PlaylistLayout.FOLDER
+    album = placement.album
+    multi_disc = uses_disc_directory(album, naming)
+    quality = placement.quality.value if placement.quality is not None else ""
+    conditions = {
+        "source": source,
+        "release_type": album.type.value.lower(),
+        "playlist_layout": context.layout.value if context is not None else "",
+        "multi_disc": album.disctotal > 1,
+        "quality": quality,
+        "ext": extension,
+        "codec": (codec or ("AAC" if extension == "m4a" else extension)).upper(),
+    }
+    template = next(
+        (
+            rule.track
+            for rule in layout.rules
+            if all(conditions[key] == value for key, value in rule.when)
+        ),
+        layout.track,
     )
-    return directory / component(name, options, suffix=".m3u8")
+    if template is None:
+        if folder:
+            template = "{playlist}/{tracknumber:02d}. {artist} - {title}"
+        elif source in {"track", "favorites:tracks"}:
+            template = "{artist} - {title}"
+        elif album.type is AlbumType.SINGLE:
+            template = "{albumartist}/Singles/{sequence:02d}. {title}"
+        else:
+            title = "{year} - {album}" if album.year is not None else "{album}"
+            disc = "Disc {discnumber}/" if multi_disc else ""
+            template = f"{{albumartist}}/{title}/{disc}{{tracknumber:02d}}. {{title}}"
+    number = context.position if context is not None and folder and context.renumber else None
+    fields = track_fields(placement, number)
+    fields.update(
+        {
+            "ext": extension,
+            "codec": conditions["codec"],
+            "sequence": sequence,
+            "playlist_position": context.position if context is not None else 0,
+            "playlist": "",
+            "playlist_id": "",
+            "owner": "",
+        }
+    )
+    if context is not None:
+        fields.update(playlist_fields(context.playlist))
+    parts = template.split("/")
+    directory = root.joinpath(*(component(render(part, fields), naming) for part in parts[:-1]))
+    if not directory.resolve().is_relative_to(root.resolve()):
+        raise InvalidInputError(f"Output directory escapes download root: {directory}")
+    stem = component(render(parts[-1], fields), naming, reserve=STEM_RESERVE_BYTES + reserve)
+    return directory / stem, _SEQUENCE_PREFIX.match(parts[-1]) is not None

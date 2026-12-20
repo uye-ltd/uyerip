@@ -121,8 +121,11 @@ def test_available_uses_path_lookup(monkeypatch: pytest.MonkeyPatch, tmp_path: P
 
 
 class FakeProcess:
-    def __init__(self, *, code: int = 0, stderr: bytes = b"", hang: bool = False) -> None:
+    def __init__(
+        self, *, code: int = 0, stdout: bytes = b"", stderr: bytes = b"", hang: bool = False
+    ) -> None:
         self.returncode: int | None = code
+        self._stdout = stdout
         self._stderr = stderr
         self._hang = hang
         self.killed = False
@@ -133,7 +136,7 @@ class FakeProcess:
         self.started.set()
         if self._hang:
             await asyncio.sleep(30)
-        return b"", self._stderr
+        return self._stdout, self._stderr
 
     def kill(self) -> None:
         self.killed = True
@@ -363,3 +366,43 @@ def _encoders() -> str:
         [program, "-hide_banner", "-encoders"], capture_output=True, text=True, check=False
     )
     return result.stdout
+
+
+@pytest.mark.parametrize(
+    ("process", "expected", "error"),
+    [
+        (FakeProcess(code=1, stderr=b"bad frame"), None, "bad frame"),
+        (FakeProcess(stderr=b"bad packet"), None, "bad packet"),
+        (FakeProcess(stdout=b"out_time_us=N/A"), None, "No decoded audio"),
+        (FakeProcess(stdout=b"out_time_us=3000000"), 5.0, "too short"),
+        (FakeProcess(stdout=b"out_time_us=3000000"), float("nan"), "Invalid expected duration"),
+    ],
+)
+async def test_verify_rejects_bad_audio(
+    fake_ffmpeg: str,
+    process: FakeProcess,
+    expected: float | None,
+    error: str,
+) -> None:
+    with pytest.raises(MediaError, match=error):
+        await FfmpegTranscoder(fake_ffmpeg, spawn=Spawner(process)).verify(SRC, expected)
+
+
+async def test_verify_checks_decoded_duration(fake_ffmpeg: str) -> None:
+    process = FakeProcess(stdout=b"out_time_us=2000000\nprogress=continue\nout_time_us=4500000")
+    spawner = Spawner(process)
+
+    await FfmpegTranscoder(fake_ffmpeg, spawn=spawner).verify(SRC, 5.0)
+
+    assert "-xerror" in spawner.calls[0]
+    assert spawner.calls[0][-3:] == ("-f", "null", "-")
+
+
+async def test_verify_requires_ffmpeg(tmp_path: Path) -> None:
+    with pytest.raises(ToolMissingError):
+        await FfmpegTranscoder(str(tmp_path / "missing")).verify(SRC)
+
+
+@requires_ffmpeg
+async def test_verify_real_audio() -> None:
+    await FfmpegTranscoder().verify(AUDIO_FIXTURES / "silence.flac", 0.1)

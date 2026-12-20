@@ -12,7 +12,7 @@ from uyerip.services.models import (
     RunReport,
     TrackOutcome,
 )
-from uyerip.services.naming import MAX_COPY_SUFFIX_BYTES, NamingOptions
+from uyerip.services.naming import MAX_COPY_SUFFIX_BYTES, LayoutOptions, LayoutRule, NamingOptions
 
 ARTWORK_SIZES: Final = (80, 160, 320, 640, 1280)
 
@@ -155,7 +155,6 @@ class MetadataOptions:
     """Tags and sidecars; mirrors the `metadata` settings."""
 
     embed_lyrics: bool = True
-    write_lrc: bool = True
     credits: bool = True
     replaygain: bool = True
     exclude_tags: tuple[str, ...] = ()
@@ -176,15 +175,16 @@ class DownloadOptions:
 
     quality: Quality = Quality.LOSSLESS
     force: bool = False
-    use_db: bool = True
+    strict_quality: bool = False
+    verification_retries: int = 2
     output_dir: Path | None = None
     playlist_layout: PlaylistLayout = PlaylistLayout.FOLDER
     album_as_playlist: bool = True
     renumber: bool = True
-    write_m3u8: bool = True
     conversion: ConversionOptions | None = None
     dry_run: bool = False
     max_concurrent: int = 6
+    layout: LayoutOptions = field(default_factory=LayoutOptions)
     naming: NamingOptions = field(default_factory=NamingOptions)
     artwork: ArtworkOptions = field(default_factory=ArtworkOptions)
     metadata: MetadataOptions = field(default_factory=MetadataOptions)
@@ -192,6 +192,8 @@ class DownloadOptions:
     require_flac: bool = False
 
     def __post_init__(self) -> None:
+        if self.verification_retries < 0:
+            raise InvalidInputError("verification_retries must be nonnegative")
         if self.max_concurrent < 1:
             raise InvalidInputError(f"max_concurrent must be positive, got {self.max_concurrent}")
         if self.require_flac and self.quality is not Quality.LOSSLESS:
@@ -202,15 +204,23 @@ class DownloadOptions:
         return {
             "quality": self.quality.value,
             "force": self.force,
-            "use_db": self.use_db,
+            "strict_quality": self.strict_quality,
+            "verification_retries": self.verification_retries,
             "output_dir": None if self.output_dir is None else str(self.output_dir),
             "playlist_layout": self.playlist_layout.value,
             "album_as_playlist": self.album_as_playlist,
             "renumber": self.renumber,
-            "write_m3u8": self.write_m3u8,
             "conversion": None if self.conversion is None else self.conversion.to_dict(),
             "dry_run": self.dry_run,
             "max_concurrent": self.max_concurrent,
+            "layout": {
+                "enabled": self.layout.enabled,
+                "track": self.layout.track,
+                "rules": [
+                    {"track": rule.track, "when": dict(rule.when)} for rule in self.layout.rules
+                ],
+                "singles_numbering": self.layout.singles_numbering,
+            },
             "naming": _naming_to_dict(self.naming),
             "artwork": _artwork_to_dict(self.artwork),
             "metadata": _metadata_to_dict(self.metadata),
@@ -226,21 +236,47 @@ class DownloadOptions:
         return cls(
             quality=reader.choice("quality", Quality, base.quality),
             force=reader.flag("force", base.force),
-            use_db=reader.flag("use_db", base.use_db),
+            strict_quality=reader.flag("strict_quality", base.strict_quality),
+            verification_retries=reader.integer("verification_retries", base.verification_retries),
             output_dir=reader.optional_path("output_dir", base.output_dir),
             playlist_layout=reader.choice("playlist_layout", PlaylistLayout, base.playlist_layout),
             album_as_playlist=reader.flag("album_as_playlist", base.album_as_playlist),
             renumber=reader.flag("renumber", base.renumber),
-            write_m3u8=reader.flag("write_m3u8", base.write_m3u8),
             conversion=_conversion_from(reader, base.conversion),
             dry_run=reader.flag("dry_run", base.dry_run),
             max_concurrent=reader.integer("max_concurrent", base.max_concurrent),
+            layout=_layout_from(reader, base.layout),
             naming=_naming_from(reader, base.naming),
             artwork=_artwork_from(reader, base.artwork),
             metadata=_metadata_from(reader, base.metadata),
             artist=_artist_from(reader, base.artist),
             require_flac=reader.flag("require_flac", base.require_flac),
         )
+
+
+def _layout_from(parent: Reader, base: LayoutOptions) -> LayoutOptions:
+    if not parent.has("layout"):
+        return base
+    reader = parent.child("layout")
+    rules = base.rules
+    if reader.has("rules"):
+        parsed = []
+        for raw in reader.items("rules"):
+            rule = Reader(raw, "layout rule")
+            conditions = rule.get("when")
+            if not isinstance(conditions, dict) or any(
+                not isinstance(key, str) or not isinstance(value, (str, bool))
+                for key, value in conditions.items()
+            ):
+                raise reader.error("rules", "expected condition values")
+            parsed.append(LayoutRule(rule.text("track"), tuple(conditions.items())))
+        rules = tuple(parsed)
+    return LayoutOptions(
+        reader.flag("enabled", base.enabled),
+        reader.optional_text("track", base.track),
+        rules,
+        reader.text("singles_numbering", base.singles_numbering),
+    )
 
 
 def _conversion_from(reader: Reader, base: ConversionOptions | None) -> ConversionOptions | None:
@@ -306,7 +342,6 @@ def _artwork_from(parent: Reader, base: ArtworkOptions) -> ArtworkOptions:
 def _metadata_to_dict(options: MetadataOptions) -> dict[str, Any]:
     return {
         "embed_lyrics": options.embed_lyrics,
-        "write_lrc": options.write_lrc,
         "credits": options.credits,
         "replaygain": options.replaygain,
         "exclude_tags": list(options.exclude_tags),
@@ -319,7 +354,6 @@ def _metadata_from(parent: Reader, base: MetadataOptions) -> MetadataOptions:
     reader = parent.child("metadata")
     return MetadataOptions(
         embed_lyrics=reader.flag("embed_lyrics", base.embed_lyrics),
-        write_lrc=reader.flag("write_lrc", base.write_lrc),
         credits=reader.flag("credits", base.credits),
         replaygain=reader.flag("replaygain", base.replaygain),
         exclude_tags=reader.texts("exclude_tags", base.exclude_tags),

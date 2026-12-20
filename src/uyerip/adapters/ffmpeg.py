@@ -1,5 +1,6 @@
 import asyncio
 import contextlib
+import math
 import shutil
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
@@ -166,7 +167,7 @@ class FfmpegTranscoder:
         args = build_args(self._ffmpeg, src, dest_part, options, source)
         dest_part.parent.mkdir(parents=True, exist_ok=True)
         try:
-            stderr, code = await self._run(args)
+            _, stderr, code = await self._run(args)
             if code != 0:
                 raise MediaError(f"ffmpeg failed for {src.name} (exit {code}): {stderr}")
             bitrate = options.lossy_bitrate if options.mp3_cbr else None
@@ -175,22 +176,76 @@ class FfmpegTranscoder:
             remove_file(dest_part)
             raise
 
-    async def _run(self, args: list[str]) -> tuple[str, int]:
+    async def verify(self, path: Path, expected_duration: float | None = None) -> None:
+        """Decode the entire audio stream and check its duration when known."""
+        if not self.available():
+            raise ToolMissingError(f"ffmpeg not found: {self._ffmpeg!r}")
+        args = [
+            self._ffmpeg,
+            "-nostdin",
+            "-hide_banner",
+            "-loglevel",
+            "error",
+            "-xerror",
+            "-err_detect",
+            "explode",
+            "-i",
+            str(path),
+            "-map",
+            "0:a:0",
+            # Count decoded samples independent of gaps in container timestamps.
+            "-af",
+            "asetpts=N/SR/TB",
+            "-progress",
+            "pipe:1",
+            "-nostats",
+            "-f",
+            "null",
+            "-",
+        ]
+        stdout, stderr, code = await self._run(args, capture_stdout=True)
+        if code != 0 or stderr:
+            raise MediaError(f"ffmpeg verification failed for {path.name} (exit {code}): {stderr}")
+        duration = _decoded_duration(stdout)
+        if duration <= 0:
+            raise MediaError(f"No decoded audio in {path.name}")
+        if expected_duration is None:
+            return
+        if not math.isfinite(expected_duration) or expected_duration < 0:
+            raise MediaError(f"Invalid expected duration for {path.name}: {expected_duration}")
+        tolerance = min(1.0, expected_duration * 0.1)
+        if duration + tolerance < expected_duration:
+            raise MediaError(
+                f"Decoded audio in {path.name} is too short "
+                f"({duration:.2f}s; expected {expected_duration:.2f}s)"
+            )
+
+    async def _run(
+        self, args: list[str], *, capture_stdout: bool = False
+    ) -> tuple[bytes, str, int]:
         process = await self._spawn(
             *args,
             stdin=asyncio.subprocess.DEVNULL,
-            stdout=asyncio.subprocess.DEVNULL,
+            stdout=asyncio.subprocess.PIPE if capture_stdout else asyncio.subprocess.DEVNULL,
             stderr=asyncio.subprocess.PIPE,
         )
         try:
-            _, stderr = await process.communicate()
+            stdout, stderr = await process.communicate()
         except BaseException:
             with contextlib.suppress(ProcessLookupError):
                 process.kill()
             await process.wait()
             raise
         text = (stderr or b"").decode("utf-8", errors="replace").strip()
-        return text[-STDERR_TAIL:], process.returncode or 0
+        return stdout or b"", text[-STDERR_TAIL:], process.returncode or 0
+
+
+def _decoded_duration(progress: bytes) -> float:
+    for line in reversed(progress.splitlines()):
+        key, _, value = line.partition(b"=")
+        if key == b"out_time_us" and value.isdigit():
+            return int(value) / 1_000_000
+    return 0.0
 
 
 def _verify(dest_part: Path, name: str, mp3_bitrate: int | None) -> None:

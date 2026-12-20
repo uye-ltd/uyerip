@@ -5,7 +5,7 @@ Commands are thin: they read input, call a use case through the runtime, and ren
 | Layer | Location | Responsibility | May import |
 | --- | --- | --- | --- |
 | Services | `uyerip/services/` | Domain models, ports (Protocols), use cases, and `ServiceError` subclasses | Services and the standard library |
-| Adapters | `uyerip/adapters/` | Implementations of service ports: Tidal API, files, tagging, SQLite, ffmpeg | Services, utilities, configuration, and third-party libraries |
+| Adapters | `uyerip/adapters/` | Implementations of service ports: Tidal API, files, tagging, ffmpeg | Services, utilities, configuration, and third-party libraries |
 | Runtime | `uyerip/runtime/` | Composition root shared by all interfaces: settings, adapters, use cases | Adapters, services, utilities, configuration |
 | CLI | `uyerip/cli/` | Typer apps, options, `AppContext`, error reporting, output | All layers |
 | Configuration | `uyerip/config/` | `Settings` with defaults in code, loaded from `UYERIP_*` and `.env` | Pydantic and the standard library |
@@ -31,10 +31,12 @@ import-linter checks the layers (exhaustively per package), the third-party pack
 1. `main()` loads `Settings`. Invalid configuration is printed to stderr and exits with code 2. It then configures logging from `settings.log` and the console from `settings.console`.
 2. The root callback in `cli/app.py` stores an `AppContext` (settings, console, output format, runtime factory) in `ctx.obj`. Commands read it with `get_app_context(ctx)`.
 3. A command resolves its input (arguments, `-i FILE`, piped stdin) and builds the options with `resolve_options(settings, overrides)`. Input errors end here with exit code 2.
-4. `run_command()` opens `build_runtime(settings)` inside `asyncio.run` and calls the command's `work(runtime, cancel)`. The runtime creates the HTTP client, adapters, session store, and ledger on first use and wires them into the `services` use case; Ctrl-C sets the cancel token.
+4. `run_command()` opens `build_runtime(settings)` inside `asyncio.run` and calls the command's `work(runtime, cancel)`. The runtime wires adapters into the use case and records real download attempts in a request journal. Ctrl-C sets the cancel token.
 5. The use case returns a result or raises a `ServiceError` subclass for an expected failure.
 6. The command renders the result with `render_output()` or `render_run()`: JSON on stdout for `--output-format json`, Rich text otherwise. Progress bars and prompts go to stderr.
 7. For downloads, `require_complete(report)` then turns failed tracks into exit code 3 and a cancelled run into 130.
+
+The download use case reads embedded ownership tags to identify files it can skip or replace. The runtime exposes those records through `history list` and uses request journals to replay a request through `retry`.
 
 ## Errors and exit codes
 
@@ -53,7 +55,7 @@ The root app uses `ServiceErrorGroup` (`cli/errors.py`). It catches `ServiceErro
 | `TidalApiError` | 5 |
 | `ToolMissingError` (ffmpeg) | 6 |
 | `MediaError` (tagging or conversion failed) | 7 |
-| `StorageError` (history database) | 8 |
+| `StorageError` (download journal or library storage) | 8 |
 | `PlaybackDeniedError` (client not allowed to play streams) | 9 |
 | `RunCancelledError` (cancelled by the user) | 130 |
 

@@ -9,8 +9,8 @@ from uyerip.cli.commands import (
     completion_app,
     config_app,
     download,
-    failed_app,
     history_app,
+    retry,
     search,
 )
 from uyerip.cli.context import AppContext
@@ -23,10 +23,10 @@ from uyerip.utils.output import OutputFormat
 
 app = Typer(cls=ServiceErrorGroup)
 app.command("download", cls=AudioOutputCommand)(download)
+app.command("retry")(retry)
 app.command("search")(search)
 app.add_typer(auth_app, name="auth")
 app.add_typer(history_app, name="history")
-app.add_typer(failed_app, name="failed")
 app.add_typer(config_app, name="config")
 app.add_typer(completion_app, name="completion")
 

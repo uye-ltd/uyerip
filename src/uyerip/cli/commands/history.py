@@ -7,26 +7,30 @@ from rich.table import Table
 
 from uyerip.cli.context import AppContext, get_app_context
 from uyerip.cli.execution import run_command
+from uyerip.cli.options import OutputDirOption
 from uyerip.runtime import Runtime
-from uyerip.services.models import DownloadRecord
+from uyerip.runtime.runtime import HistoryEntry
 from uyerip.services.ports import CancelToken
 from uyerip.utils.output import render_output
 
-app = typer.Typer(help="Inspect and edit the download history.")
+app = typer.Typer(help="Inspect tagged downloads.")
 
 
 @app.command("list")
 def list_history(
     ctx: typer.Context,
+    output_dir: OutputDirOption = None,
     limit: Annotated[
-        int | None, typer.Option("--limit", "-n", help="Show only the newest N downloads.")
+        int | None, typer.Option("--limit", "-n", min=1, help="Show only the newest N downloads.")
     ] = None,
 ) -> None:
     """List downloaded tracks, newest first."""
     app_context = get_app_context(ctx)
 
-    async def work(runtime: Runtime, _cancel: CancelToken) -> Sequence[DownloadRecord]:
-        return await runtime.history(limit)
+    async def work(runtime: Runtime, _cancel: CancelToken) -> Sequence[HistoryEntry]:
+        return await runtime.history(
+            limit, output_dir=None if output_dir is None else output_dir.expanduser()
+        )
 
     records = run_command(app_context, work)
 
@@ -37,54 +41,45 @@ def list_history(
     )
 
 
-@app.command("forget")
-def forget(
-    ctx: typer.Context,
-    track_ids: Annotated[list[str], typer.Argument(help="Track IDs to remove from the history.")],
-) -> None:
-    """Remove tracks from the history so they download again."""
-    app_context = get_app_context(ctx)
-
-    async def work(runtime: Runtime, _cancel: CancelToken) -> int:
-        return await runtime.forget(track_ids)
-
-    count = run_command(app_context, work)
-
-    render_output(
-        {"forgotten": count},
-        app_context.output_format,
-        text_render=lambda: app_context.console.print(f"Removed {count} tracks from the history."),
-    )
-
-
-def record_dict(record: DownloadRecord) -> dict[str, Any]:
-    """Convert a record to a JSON-compatible dict."""
+def record_dict(record: HistoryEntry) -> dict[str, Any]:
+    """Convert a tagged file to a JSON-compatible dict."""
+    identity = record.identity
     return {
-        "track_id": record.track_id,
+        "track_id": identity.track_id,
+        "album_id": identity.album_id,
+        "release_type": identity.release_type.value,
+        "release_date": None
+        if identity.release_date is None
+        else identity.release_date.isoformat(),
+        "source": identity.source,
+        "saved_at": identity.saved_at.isoformat(),
+        "quality": identity.quality.value,
+        "role": identity.role,
+        "numbered": identity.numbered,
+        "codec": identity.codec,
+        "profile": identity.profile,
+        "placement": identity.placement,
+        "bit_depth": identity.bit_depth,
+        "sample_rate": identity.sample_rate,
+        "isrc": identity.isrc,
         "path": str(record.path),
-        "quality": record.quality.value,
-        "bit_depth": record.bit_depth,
-        "sample_rate": record.sample_rate,
-        "isrc": record.isrc,
-        "album_id": record.album_id,
-        "extra_paths": [str(path) for path in record.extra_paths],
-        "downloaded_at": record.downloaded_at.isoformat(),
     }
 
 
-def render_records(app_context: AppContext, records: Sequence[DownloadRecord]) -> None:
+def render_records(app_context: AppContext, records: Sequence[HistoryEntry]) -> None:
     """Print records as a table, or a message when there are none."""
     if not records:
         app_context.console.print("The history is empty.")
         return
     table = Table(show_header=True, header_style="bold")
-    for column in ("Track", "Quality", "Downloaded", "Path"):
+    for column in ("Track", "Quality", "Role", "Saved", "Path"):
         table.add_column(column, overflow="fold")
     for record in records:
         table.add_row(
-            record.track_id,
-            record.quality.value,
-            f"{record.downloaded_at:%Y-%m-%d %H:%M}",
+            record.identity.track_id,
+            record.identity.quality.value,
+            escape(record.identity.role),
+            f"{record.identity.saved_at:%Y-%m-%d %H:%M}",
             escape(str(record.path)),
         )
     app_context.console.print(table)

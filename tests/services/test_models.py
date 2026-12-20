@@ -196,7 +196,11 @@ def test_outcome_and_report_from_dict_default_optional_keys() -> None:
 
 
 def test_report_round_trip() -> None:
-    report = replace(_report(OutcomeStatus.FAILED, OutcomeStatus.SKIPPED), cancelled=True)
+    report = replace(
+        _report(OutcomeStatus.FAILED, OutcomeStatus.SKIPPED),
+        cancelled=True,
+        renames=((Path("01. Song.flac"), Path("02. Song.flac")),),
+    )
     data = report.to_dict()
 
     assert (data["failed"], data["planned"], data["cancelled"]) == (1, 0, True)

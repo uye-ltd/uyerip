@@ -188,7 +188,6 @@ def test_download_options_default_to_settings(fake: FakeRuntime, tmp_path: Path)
     options = fake.last_options()
     assert options.quality is Quality.LOSSLESS
     assert options.force is False
-    assert options.use_db is True
     assert options.conversion is None
     assert options.playlist_layout is PlaylistLayout.FOLDER
 
@@ -202,14 +201,12 @@ def test_download_maps_every_option(fake: FakeRuntime, tmp_path: Path) -> None:
         "-o",
         str(tmp_path),
         "--force",
-        "--no-db",
         "--playlist-layout",
         "library",
         "--original-album",
         "--no-renumber",
-        "--convert",
-        "opus:192",
-        "--replace-original",
+        "--mp3",
+        "c:192",
     ]
 
     result = runner.invoke(app, args)
@@ -218,17 +215,18 @@ def test_download_maps_every_option(fake: FakeRuntime, tmp_path: Path) -> None:
     options = fake.last_options()
     assert options.quality is Quality.HIGH
     assert options.output_dir == tmp_path
-    assert (options.force, options.use_db) == (True, False)
+    assert options.force
+    assert options.strict_quality
     assert options.playlist_layout is PlaylistLayout.LIBRARY
     assert (options.album_as_playlist, options.renumber) == (False, False)
     assert options.conversion is not None
-    assert (options.conversion.codec, options.conversion.lossy_bitrate) == (Codec.OPUS, 192)
+    assert (options.conversion.codec, options.conversion.lossy_bitrate) == (Codec.MP3, 192)
     assert options.conversion.mode is ConversionMode.REPLACE
 
 
 def test_download_positive_toggles(fake: FakeRuntime) -> None:
     result = runner.invoke(
-        app, ["download", "album:1", "--playlist-as-album", "--renumber", "--keep-original", "-m"]
+        app, ["download", "album:1", "--playlist-as-album", "--renumber", "--flac", "--mp3"]
     )
 
     assert result.exit_code == 0
@@ -279,9 +277,6 @@ def test_audio_outputs(
         (["--mp3", "v:10"], "MP3 VBR quality must be between 0 and 9"),
         (["--mp3", "v:no"], "MP3 encoding must be"),
         (["--mp3=v:"], "MP3 encoding must be"),
-        (["--mp3", "-m"], "legacy conversion options"),
-        (["--flac", "--convert", "opus"], "legacy conversion options"),
-        (["--mp3", "--keep-original"], "legacy conversion options"),
         (["--flac", "-q", "HIGH"], "FLAC requires lossless stream quality"),
     ],
 )
@@ -301,36 +296,15 @@ def test_mp3_spelling_in_option_value(fake: FakeRuntime) -> None:
     assert fake.last_options().conversion is None
 
 
-def test_download_mp3_preset(fake: FakeRuntime) -> None:
-    result = runner.invoke(app, ["download", "album:1", "--mp3-320"])
-
-    assert result.exit_code == 0
-    conversion = fake.last_options().conversion
-    assert conversion is not None
-    assert (conversion.codec, conversion.lossy_bitrate) == (Codec.MP3, 320)
-    assert conversion.mode is ConversionMode.COPY
-
-
-def test_download_mp3_preset_conflicts_with_convert(fake: FakeRuntime) -> None:
-    result = runner.invoke(app, ["download", "album:1", "-m", "--convert", "opus"])
+@pytest.mark.parametrize(
+    "flag", ["--convert", "--keep-original", "--replace-original", "-m", "--mp3-320", "--no-db"]
+)
+def test_download_rejects_removed_option(fake: FakeRuntime, flag: str) -> None:
+    result = runner.invoke(app, ["download", "album:1", flag])
 
     assert result.exit_code == 2
-    assert "cannot be combined" in result.stderr
+    assert "No such option" in plain(result.stderr)
     assert fake.calls == []
-
-
-def test_download_replace_original_needs_a_conversion(fake: FakeRuntime) -> None:
-    result = runner.invoke(app, ["download", "album:1", "--replace-original"])
-
-    assert result.exit_code == 2
-    assert "needs a conversion" in result.stderr
-
-
-def test_download_rejects_unknown_codec(fake: FakeRuntime) -> None:
-    result = runner.invoke(app, ["download", "album:1", "--convert", "wav"])
-
-    assert result.exit_code == 2
-    assert "Unknown codec" in result.stderr
 
 
 def test_download_rejects_unknown_quality(fake: FakeRuntime) -> None:
@@ -343,7 +317,7 @@ def test_download_help_lists_options() -> None:
     result = runner.invoke(app, ["download", "--help"])
 
     text = plain(result.output)
-    for option in ("--input", "--quality", "--output-dir", "--mp3-320", "--dry-run", "--no-db"):
+    for option in ("--input", "--quality", "--output-dir", "--mp3", "--flac", "--dry-run"):
         assert option in text
 
 

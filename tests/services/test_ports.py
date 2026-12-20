@@ -89,6 +89,9 @@ class MissingTranscoder:
     async def convert(self, src: Path, dest_part: Path, options: ConversionOptions) -> None:
         raise AssertionError
 
+    async def verify(self, path: Path, expected_duration: float | None = None) -> None:
+        raise AssertionError
+
 
 @pytest.mark.asyncio
 async def test_interface_side_fakes_satisfy_ports() -> None:

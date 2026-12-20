@@ -23,7 +23,13 @@ from uyerip.services.models import (
     TrackJob,
     TrackOutcome,
 )
-from uyerip.services.naming import TrackPlacement, m3u8_path, resolve_collision, track_location
+from uyerip.services.naming import (
+    TrackPlacement,
+    layout_path,
+    layout_source,
+    resolve_collision,
+    track_location,
+)
 from uyerip.services.ports import Catalog
 
 # Errors that fail one reference or track; any other error aborts the run.
@@ -36,28 +42,13 @@ _NON_WORD: Final = re.compile(r"[\W_]+")
 
 
 @dataclass(frozen=True, slots=True)
-class PlaylistFile:
-    """An `.m3u8` file to write after its tracks finish; entries keep the playlist order."""
-
-    ref: ItemRef
-    path: Path
-    title: str
-    entries: tuple[TrackJob, ...]
-
-
-@dataclass(frozen=True, slots=True)
 class ResolvedItem:
-    """Jobs of one resolved item and the failures met while resolving it.
-
-    `jobs` leaves out tracks that the run already placed at the same location; playlist
-    entries still list them.
-    """
+    """Jobs of one resolved item and the failures met while resolving it."""
 
     ref: ItemRef
     title: str
     jobs: tuple[TrackJob, ...] = ()
     failed: tuple[TrackOutcome, ...] = ()
-    playlist_file: PlaylistFile | None = None
 
 
 def job_key(job: TrackJob) -> Path:
@@ -108,7 +99,7 @@ class Resolver:
         self._credits: TaskCache[Mapping[str, Credits]] = TaskCache()
         self._taken: set[Path] = set()
         self._claims: dict[tuple[str, str], str] = {}
-        self._scheduled: set[str] = set()
+        self._scheduled: set[tuple[str, ...]] = set()
 
     def close(self) -> None:
         """Cancel metadata requests that are still running."""
@@ -239,7 +230,6 @@ class Resolver:
             playlist.title,
             jobs=self._new_jobs(entries),
             failed=tuple(failed),
-            playlist_file=self._playlist_file(ref, playlist, entries),
         )
 
     def _context(self, playlist: Playlist, ref: ItemRef, position: int) -> PlaylistContext:
@@ -252,15 +242,6 @@ class Resolver:
             album_as_playlist=options.album_as_playlist,
             renumber=options.renumber,
         )
-
-    def _playlist_file(
-        self, ref: ItemRef, playlist: Playlist, entries: list[TrackJob]
-    ) -> PlaylistFile | None:
-        options = self._options
-        if not options.write_m3u8:
-            return None
-        path = m3u8_path(self._root, playlist, options.naming, options.playlist_layout)
-        return PlaylistFile(ref, path, playlist.title, tuple(entries))
 
     async def _album_or_error(self, album_id: str) -> Album | Exception:
         try:
@@ -293,18 +274,18 @@ class Resolver:
         composer = None if track_credits is None else ", ".join(track_credits.composers) or None
         quality = _planned_quality(options.quality, track.quality or album.quality)
         album_quality = _planned_quality(options.quality, album.quality)
+        if options.strict_quality:
+            quality = album_quality = options.quality
         if options.require_flac:
             quality = album_quality = Quality.LOSSLESS
         placement = TrackPlacement(track, album, quality, album_quality, composer, context)
-        directory, stem = track_location(
-            self._root, placement, options.naming, self._copy_suffix_reserve()
-        )
+        directory, stem = self._location(placement, source, quality)
         return TrackJob(
             ref=track.ref,
             track=track,
             album=album,
             directory=directory,
-            stem=self._claim(directory, stem, track.id),
+            stem=stem,
             quality=options.quality,
             planned_quality=quality,
             playlist=context,
@@ -312,6 +293,25 @@ class Resolver:
             credits=track_credits,
             source=source,
         )
+
+    def _location(
+        self, placement: TrackPlacement, source: ItemRef, quality: Quality
+    ) -> tuple[Path, str]:
+        options = self._options
+        reserve = self._copy_suffix_reserve()
+        if options.layout.enabled:
+            path, _ = layout_path(
+                self._root,
+                placement,
+                options.naming,
+                options.layout,
+                source=layout_source(source),
+                extension="flac" if quality is Quality.LOSSLESS else "m4a",
+                reserve=reserve,
+            )
+            return path.parent, path.name
+        directory, stem = track_location(self._root, placement, options.naming, reserve)
+        return directory, self._claim(directory, stem, placement.track.id)
 
     def _copy_suffix_reserve(self) -> int:
         conversion = self._options.conversion
@@ -334,7 +334,13 @@ class Resolver:
         """Jobs whose location the run has not scheduled yet."""
         fresh: list[TrackJob] = []
         for job in jobs:
-            key = str(job_key(job)).casefold()
+            path = str(job_key(job)).casefold()
+            key: tuple[str, ...] = (path,)
+            if self._options.layout.enabled:
+                context = job.playlist
+                key = (path, job.track.id, layout_source(job.source))
+                if context is not None:
+                    key += (str(context.ref), str(context.position))
             if key not in self._scheduled:
                 self._scheduled.add(key)
                 fresh.append(job)

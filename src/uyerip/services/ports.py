@@ -1,4 +1,4 @@
-from collections.abc import AsyncIterator, Awaitable, Callable, Collection, Mapping, Sequence
+from collections.abc import AsyncIterator, Awaitable, Callable, Mapping, Sequence
 from datetime import datetime
 from pathlib import Path
 from typing import Protocol
@@ -8,11 +8,8 @@ from uyerip.services.models import (
     Album,
     Credits,
     DeviceLogin,
-    DownloadRecord,
-    FailureRecord,
     FavoritesKind,
     ItemKind,
-    ItemRef,
     Lyrics,
     Mix,
     Playlist,
@@ -113,36 +110,14 @@ class Tagger(Protocol):
         """Replace the file's tags, skipping names in `tags.exclude_tags`."""
 
 
-class Ledger(Protocol):
-    """Download history and failures; blocking, so callers run it in a thread."""
-
-    def is_downloaded(self, track_id: str) -> tuple[Path, ...] | None:
-        """Return the recorded paths when the track was downloaded and its file still exists."""
-
-    def record_download(self, record: DownloadRecord) -> None:
-        """Store a download and clear failures of the same track reference."""
-
-    def record_failure(self, ref: ItemRef, reason: str, at: datetime) -> None:
-        """Store a failure, counting attempts per reference."""
-
-    def list_history(self, limit: int | None = None) -> Sequence[DownloadRecord]:
-        """Return downloads, newest first."""
-
-    def forget(self, track_ids: Collection[str]) -> int:
-        """Remove downloads from the history and return how many were removed."""
-
-    def list_failures(self) -> Sequence[FailureRecord]:
-        """Return failures, newest first."""
-
-    def clear_failures(self, refs: Collection[ItemRef] | None = None) -> int:
-        """Remove the given failures, or all when `refs` is None, and return the count."""
-
-
 class Transcoder(Protocol):
     """Convert audio files."""
 
     def available(self) -> bool:
         """Whether the converter program can run."""
+
+    async def verify(self, path: Path, expected_duration: float | None = None) -> None:
+        """Decode an audio file completely and check its expected duration."""
 
     async def convert(self, src: Path, dest_part: Path, options: ConversionOptions) -> None:
         """Write a verified conversion of `src` to `dest_part` without touching `src`.

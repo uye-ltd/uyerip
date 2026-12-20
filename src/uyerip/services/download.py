@@ -1,29 +1,34 @@
 import asyncio
-import contextlib
 import itertools
 import os
-from collections.abc import Callable, Iterator
+import re
+from collections.abc import Callable
+from contextlib import AsyncExitStack
 from dataclasses import dataclass, replace
+from datetime import date
 from pathlib import Path
 from typing import Final
+from uuid import uuid4
 
+from uyerip.services import library
 from uyerip.services.concurrency import TaskCache, first_error, until_cancelled
 from uyerip.services.errors import (
     LOGIN_HINT,
     AssetNotReadyError,
     AuthRequiredError,
     DownloadIncompleteError,
+    JournalError,
     MediaError,
     NotStreamableError,
     PlaybackDeniedError,
     RunCancelledError,
     ServiceError,
+    StorageError,
     ToolMissingError,
 )
 from uyerip.services.jobs import (
     ConversionMode,
     ConversionOptions,
-    DownloadOptions,
     DownloadRequest,
     ItemResolved,
     RunFinished,
@@ -33,8 +38,9 @@ from uyerip.services.jobs import (
 )
 from uyerip.services.models import (
     AlbumType,
-    DownloadRecord,
+    ItemKind,
     Lyrics,
+    MediaIdentity,
     OutcomeStatus,
     Quality,
     RunReport,
@@ -43,7 +49,13 @@ from uyerip.services.models import (
     TrackOutcome,
     TrackTags,
 )
-from uyerip.services.naming import NamingOptions, uses_disc_directory
+from uyerip.services.naming import (
+    NamingOptions,
+    TrackPlacement,
+    layout_path,
+    layout_source,
+    uses_disc_directory,
+)
 from uyerip.services.ports import (
     ArtworkSource,
     AudioFetcher,
@@ -52,59 +64,48 @@ from uyerip.services.ports import (
     CancelToken,
     Catalog,
     Clock,
-    Ledger,
     ProgressSink,
     StreamProvider,
     Tagger,
     Transcoder,
 )
-from uyerip.services.resolve import (
-    ITEM_ERRORS,
-    PlaylistFile,
-    ResolvedItem,
-    Resolver,
-    failed_outcome,
-    job_key,
-)
+from uyerip.services.resolve import ITEM_ERRORS, ResolvedItem, Resolver, failed_outcome
 
 PART_MARK: Final = ".part"
 PROGRESS_STEP_BYTES: Final = 512 * 1024
 COVER_CACHE_SIZE: Final = 32
-
 PLAYBACK_DENIED: Final = (
     "Tidal refused playback for this session's client (401 subStatus 4005 on every quality); "
     f"{LOGIN_HINT}, or log in with another client via "
     "UYERIP_TIDAL__CLIENT_ID and UYERIP_TIDAL__CLIENT_SECRET"
 )
-
-# Errors that abort the whole run instead of failing one track.
-FATAL_ERRORS: Final = (AuthRequiredError, ToolMissingError)
-
-_PLAYABLE: Final = frozenset({OutcomeStatus.DOWNLOADED, OutcomeStatus.SKIPPED})
-
-type LyricsWriter = Callable[[Path, Lyrics | None], bool]
-type CoverWriter = Callable[[bytes, Path], None]
+FATAL_ERRORS: Final = (AuthRequiredError, ToolMissingError, JournalError)
 
 
 @dataclass(frozen=True, slots=True)
 class DownloadPorts:
-    """Adapters a download run uses; blocking calls go through `run_blocking`.
-
-    `write_lrc` writes a `.lrc` sidecar (False when there are no synced lyrics) and
-    `save_cover` writes cover bytes atomically; both block.
-    """
+    """Adapters used to download, verify, identify and publish audio."""
 
     catalog: Catalog
     streams: StreamProvider
     fetcher: AudioFetcher
     artwork: ArtworkSource
     tagger: Tagger
-    ledger: Ledger
     transcoder: Transcoder
     clock: Clock
-    write_lrc: LyricsWriter
-    save_cover: CoverWriter
+    save_cover: Callable[[bytes, Path], None]
+    read_identity: library.IdentityReader
     run_blocking: BlockingRunner = asyncio.to_thread
+
+
+@dataclass(frozen=True, slots=True)
+class _Target:
+    path: Path
+    nominal: str
+    codec: str
+    role: str
+    numbered: bool
+    profile: str | None = None
 
 
 def part_path(path: Path) -> Path:
@@ -145,16 +146,9 @@ async def download(
     sink: ProgressSink,
     cancel: CancelToken,
 ) -> RunReport:
-    """Resolve and download a request; one failed track never stops the others.
-
-    Raises `ToolMissingError` before any download when conversion is on and the transcoder is
-    missing, and re-raises `AuthRequiredError` or `ToolMissingError` met during the run after
-    cancelling the other tracks. Setting `cancel` stops the run, removes temporary files, and
-    returns a partial report with `cancelled` set. Every report is also emitted as `RunFinished`.
-    """
-    if request.options.conversion is not None and not ports.transcoder.available():
-        raise ToolMissingError("ffmpeg is required for conversion but was not found")
-
+    """Resolve and download a request, isolating track-level errors."""
+    if not request.options.dry_run and not ports.transcoder.available():
+        raise ToolMissingError("ffmpeg is required to verify downloads but was not found")
     run = _Run(request, ports, sink)
     started = ports.clock.now()
     cancelled = False
@@ -164,58 +158,168 @@ async def download(
         cancelled = True
     finally:
         run.close()
-
-    report = RunReport(request.request_id, run.outcomes(), started, ports.clock.now(), cancelled)
+    report = RunReport(
+        request.request_id,
+        run.outcomes(),
+        started,
+        ports.clock.now(),
+        cancelled,
+        tuple(run.moves.items()),
+    )
     sink.emit(RunFinished(report))
     return report
+
+
+def _codec(codec: str) -> str:
+    name = codec.lower()
+    return "aac" if name.startswith(("mp4a", "aac")) else name
+
+
+def _profile(options: ConversionOptions) -> str:
+    if options.mp3_vbr_quality is not None:
+        return f"v:{options.mp3_vbr_quality}"
+    return f"c:{options.lossy_bitrate}"
 
 
 class _Run:
     def __init__(self, request: DownloadRequest, ports: DownloadPorts, sink: ProgressSink) -> None:
         self._request_id = request.request_id
         self._refs = request.refs
-        self._options: DownloadOptions = request.options
+        self._options = request.options
+        self._root = (request.options.output_dir or Path.cwd()).resolve()
         self._ports = ports
         self._sink = sink
         self._resolver = Resolver(ports.catalog, request.options)
         self._limit = asyncio.Semaphore(request.options.max_concurrent)
         self._order = itertools.count()
         self._outcomes: dict[int, TrackOutcome] = {}
-        self._results: dict[Path, TrackOutcome] = {}
-        self._playlists: list[PlaylistFile] = []
         self._covers: TaskCache[bytes] = TaskCache(max_done=COVER_CACHE_SIZE)
         self._cover_dirs: set[Path] = set()
+        self._numbered: set[Path] = set()
+        self._planned_files: dict[Path, MediaIdentity] = {}
+        self.moves: dict[Path, Path] = {}
 
     def outcomes(self) -> tuple[TrackOutcome, ...]:
-        return tuple(self._outcomes[index] for index in sorted(self._outcomes))
+        """Return final outcomes with paths adjusted for successful renumbering."""
+        results = []
+        for _, outcome in sorted(self._outcomes.items()):
+            results.append(
+                replace(
+                    outcome,
+                    path=self.moves.get(outcome.path, outcome.path)
+                    if outcome.path is not None
+                    else None,
+                    extra_paths=tuple(self.moves.get(path, path) for path in outcome.extra_paths),
+                )
+            )
+        return tuple(results)
 
     def close(self) -> None:
         self._resolver.close()
         self._covers.close()
 
     async def work(self) -> None:
+        numbered: list[tuple[int, TrackJob]] = []
         try:
             async with asyncio.TaskGroup() as group:
                 async for item in self._resolver.resolve_all(self._refs):
-                    self._accept(item, group)
+                    self._accept(item, group, numbered)
+                for index, job in sorted(
+                    numbered, key=lambda pair: pair[1].album.release_date or date.max
+                ):
+                    await self._track(index, job)
         except BaseExceptionGroup as errors:
             raise first_error(errors) from None
-        await self._write_playlists()
+        await self._renumber()
 
-    def _accept(self, item: ResolvedItem, group: asyncio.TaskGroup) -> None:
+    def _accept(
+        self, item: ResolvedItem, group: asyncio.TaskGroup, numbered: list[tuple[int, TrackJob]]
+    ) -> None:
         self._sink.emit(
             ItemResolved(self._request_id, item.ref, item.title, len(item.jobs) + len(item.failed))
         )
         for outcome in item.failed:
             group.create_task(self._resolve_failed(next(self._order), outcome))
         for job in item.jobs:
-            group.create_task(self._track(next(self._order), job))
-        if item.playlist_file is not None:
-            self._playlists.append(item.playlist_file)
+            index = next(self._order)
+            layout = self._options.layout
+            if layout.enabled and (
+                job.album.type is AlbumType.SINGLE
+                or "{sequence" in (layout.track or "")
+                or any("{sequence" in rule.track for rule in layout.rules)
+            ):
+                numbered.append((index, job))
+            else:
+                group.create_task(self._track(index, job))
 
     async def _resolve_failed(self, index: int, outcome: TrackOutcome) -> None:
-        await self._note_failure(outcome)
+        layout = self._options.layout
+        if (
+            outcome.ref.kind is ItemKind.TRACK
+            and not self._options.force
+            and layout.enabled
+            and layout.track is None
+            and not layout.rules
+        ):
+            matches = await self._local_direct(outcome.ref.id)
+            if matches:
+                primary = matches[0]
+                outcome = replace(
+                    outcome,
+                    status=OutcomeStatus.SKIPPED,
+                    path=primary,
+                    extra_paths=matches[1:],
+                    reason="already downloaded",
+                )
         self._finish(index, outcome)
+
+    async def _local_direct(self, track_id: str) -> tuple[Path, ...]:
+        conversion = self._options.conversion
+        roles = (
+            ("original",)
+            if conversion is None
+            else (
+                ("original", "converted")
+                if conversion.mode is ConversionMode.COPY
+                else ("converted",)
+            )
+        )
+        paths = []
+        for role in roles:
+            for path in library.entries(self._root):
+                identity = self._identity(path)
+                if (
+                    identity is None
+                    or identity.track_id != track_id
+                    or identity.role != role
+                    or identity.source not in {"track", "favorites:tracks"}
+                    or not self._matches_placement(path, identity)
+                    or (
+                        self._options.strict_quality
+                        and identity.quality is not self._options.quality
+                    )
+                    or (
+                        role == "original"
+                        and self._options.require_flac
+                        and identity.codec != "flac"
+                    )
+                    or (
+                        role == "converted"
+                        and conversion is not None
+                        and identity.profile != _profile(conversion)
+                    )
+                ):
+                    continue
+                try:
+                    if not self._options.dry_run:
+                        await self._ports.transcoder.verify(path)
+                except MediaError, OSError:
+                    continue
+                paths.append(path)
+                break
+            else:
+                return ()
+        return tuple(paths)
 
     async def _track(self, index: int, job: TrackJob) -> None:
         async with self._limit:
@@ -224,79 +328,246 @@ class _Run:
                 outcome = await self._process(job)
             except FATAL_ERRORS:
                 raise
-            # Isolation: any other error fails only this track.
             except Exception as error:  # noqa: BLE001
                 outcome = failed_outcome(job.ref, job.track.title, error, job.source or job.ref)
-            if outcome.status is OutcomeStatus.FAILED:
-                await self._note_failure(self._failure_of(job, outcome))
-        self._results[job_key(job)] = outcome
         self._finish(index, outcome)
 
     def _finish(self, index: int, outcome: TrackOutcome) -> None:
         self._outcomes[index] = outcome
         self._sink.emit(TrackFinished(self._request_id, outcome))
 
-    @staticmethod
-    def _failure_of(job: TrackJob, outcome: TrackOutcome) -> TrackOutcome:
-        """Failure to record: a playlist track is retried through its playlist."""
-        if job.playlist is None:
-            return outcome
-        return replace(outcome, ref=job.playlist.ref)
+    def _identity(self, path: Path) -> MediaIdentity | None:
+        if path.is_symlink():
+            return None
+        return self._planned_files.get(path) or self._ports.read_identity(path)
 
-    async def _note_failure(self, outcome: TrackOutcome) -> None:
-        if not self._options.use_db or self._options.dry_run:
-            return
-        ports = self._ports
-        with contextlib.suppress(ServiceError, OSError):
-            reason = outcome.reason or "failed"
-            await ports.run_blocking(
-                ports.ledger.record_failure, outcome.ref, reason, ports.clock.now()
+    def _sequence(self, directory: Path, job: TrackJob) -> int:
+        current = [*library.numbered_paths(directory)]
+        current.extend(
+            (int(match[0]), path)
+            for path in self._planned_files
+            if path.parent == directory and (match := library.NUMBER.match(path.name)) is not None
+        )
+        for number, path in current:
+            identity = self._identity(path)
+            if identity is not None and identity.numbered and identity.track_id == job.track.id:
+                return number
+        return max((number for number, _ in current), default=0) + 1
+
+    def _target(
+        self,
+        job: TrackJob,
+        quality: Quality,
+        extension: str,
+        codec: str,
+        *,
+        converted: bool = False,
+    ) -> _Target:
+        layout = self._options.layout
+        profile = (
+            _profile(self._options.conversion) if converted and self._options.conversion else None
+        )
+        role = "converted" if converted else "original"
+        source = layout_source(job.source)
+        if layout.enabled:
+            placement = TrackPlacement(
+                job.track,
+                job.album,
+                quality,
+                job.album.quality,
+                ", ".join(job.credits.composers) if job.credits else None,
+                job.playlist,
             )
-
-    async def _process(self, job: TrackJob) -> TrackOutcome:
-        existing = await self._existing(job)
-        if existing is not None:
-            return existing
-        if self._options.dry_run:
-            return self._planned(job)
-        stream = await self._stream(job)
-        return await self._deliver(job, stream)
-
-    async def _existing(self, job: TrackJob) -> TrackOutcome | None:
-        options = self._options
-        if options.force:
-            return None
-        if options.use_db:
-            paths = await self._ports.run_blocking(self._ports.ledger.is_downloaded, job.track.id)
+            root = self._root
+            naming = self._options.naming
+            stem, numbered = layout_path(
+                root, placement, naming, layout, source=source, extension=extension, codec=codec
+            )
+            if numbered:
+                stem, _ = layout_path(
+                    root,
+                    placement,
+                    naming,
+                    layout,
+                    source=source,
+                    extension=extension,
+                    codec=codec,
+                    sequence=self._sequence(stem.parent, job),
+                )
+            path = stem.with_name(f"{stem.name}.{extension}")
         else:
-            paths = tuple(path for path in self._candidates(job) if path.exists())[:1]
-        if not paths:
-            return None
-        skipped = self._outcome(job, OutcomeStatus.SKIPPED, paths[0])
-        return replace(skipped, extra_paths=paths[1:], reason="already downloaded")
+            path, numbered = job.path(extension).absolute(), False
+        return _Target(path, path.name, codec, role, numbered, profile)
 
-    def _candidates(self, job: TrackJob) -> Iterator[Path]:
-        conversion = self._options.conversion
-        for extension in ("flac", "m4a"):
-            final = job.path(extension)
-            yield final
-            if conversion is not None and conversion.mode is ConversionMode.REPLACE:
-                yield conversion_target(final, conversion)
+    @staticmethod
+    def _matches_placement(path: Path, identity: MediaIdentity) -> bool:
+        if identity.placement is None:
+            return False
+        nominal = identity.placement
+        current = path.name
+        if identity.numbered:
+            nominal = nominal.lstrip("0123456789")
+            current = current.lstrip("0123456789")
+        base = Path(nominal)
+        pattern = rf"{re.escape(base.stem)}(?: \([0-9]+\))?{re.escape(base.suffix)}"
+        return re.fullmatch(pattern, current, flags=re.IGNORECASE) is not None
 
-    def _planned(self, job: TrackJob) -> TrackOutcome:
-        quality = job.planned_quality or job.quality
-        final = job.path("flac" if quality is Quality.LOSSLESS else "m4a")
-        planned = replace(self._outcome(job, OutcomeStatus.PLANNED, final), quality=quality)
+    def _candidates(self, target: _Target, job: TrackJob) -> tuple[tuple[Path, MediaIdentity], ...]:
+        pattern = re.compile(
+            rf"{re.escape(target.path.stem)}(?: \([0-9]+\))?{re.escape(target.path.suffix)}",
+            re.IGNORECASE,
+        )
+        candidates = []
+        for existing in self._folder_entries(target.path.parent).values():
+            if pattern.fullmatch(existing.name) is None:
+                continue
+            identity = self._identity(existing)
+            if (
+                identity is not None
+                and identity.track_id == job.track.id
+                and identity.role == target.role
+                and self._matches_placement(existing, identity)
+            ):
+                candidates.append((existing, identity))
+        return tuple(candidates)
+
+    def _folder_entries(self, directory: Path) -> dict[str, Path]:
+        entries = {path.name.casefold(): path for path in library.entries(directory)}
+        entries.update(
+            {path.name.casefold(): path for path in self._planned_files if path.parent == directory}
+        )
+        return entries
+
+    def _locate(self, target: _Target, job: TrackJob, quality: Quality) -> tuple[_Target, bool]:
+        candidates = self._candidates(target, job)
+        for existing, identity in candidates:
+            if self._matches_profile(target, identity, quality):
+                return replace(target, path=existing), True
+        if self._options.force:
+            for existing, _ in candidates:
+                if existing.name.casefold() == target.path.name.casefold():
+                    return replace(target, path=existing), True
+        return self._available(target), False
+
+    def _matches_profile(self, target: _Target, identity: MediaIdentity, quality: Quality) -> bool:
+        return (
+            identity.codec == target.codec
+            and identity.profile == target.profile
+            and (not self._options.strict_quality or identity.quality is quality)
+        )
+
+    def _targets(
+        self, job: TrackJob, quality: Quality, extension: str, codec: str
+    ) -> tuple[_Target, ...]:
+        original = self._target(job, quality, extension, codec)
         conversion = self._options.conversion
         if conversion is None:
-            return planned
-        target = conversion_target(final, conversion)
+            return (original,)
+        final = self._target(
+            job, quality, conversion.codec.extension, conversion.codec.value.lower(), converted=True
+        )
         if conversion.mode is ConversionMode.REPLACE:
-            return replace(planned, path=target)
-        return replace(planned, extra_paths=(target,))
+            return (final,)
+        if original.path == final.path:
+            path = conversion_target(original.path, conversion)
+            final = replace(final, path=path, nominal=path.name)
+        return original, final
 
-    def _outcome(self, job: TrackJob, status: OutcomeStatus, path: Path) -> TrackOutcome:
-        return TrackOutcome(job.ref, job.track.title, status, path=path, source=job.source)
+    async def _process(self, job: TrackJob) -> TrackOutcome:
+        planned = (
+            job.quality if self._options.strict_quality else (job.planned_quality or job.quality)
+        )
+        extension = "flac" if planned is Quality.LOSSLESS else "m4a"
+        predicted = self._targets(job, planned, extension, "flac" if extension == "flac" else "aac")
+        if self._options.dry_run:
+            paths = tuple(self._plan(job, target, planned) for target in predicted)
+            status = (
+                OutcomeStatus.SKIPPED if all(found for _, found in paths) else OutcomeStatus.PLANNED
+            )
+            return self._outcome(job, status, tuple(target.path for target, _ in paths), planned)
+        for directory in sorted({target.path.parent.resolve() for target in predicted}, key=str):
+            if library.recovery_pending(directory):
+                async with library.lock_folder(directory, self._root):
+                    library.recover(directory)
+        if not self._options.force:
+            predicted = self._targets(
+                job, planned, extension, "flac" if extension == "flac" else "aac"
+            )
+            existing = await self._ready(job, predicted, planned)
+            if all(path is not None for path in existing):
+                return self._outcome(
+                    job, OutcomeStatus.SKIPPED, tuple(path for path in existing if path), planned
+                )
+        stream = await self._stream(job)
+        targets = self._targets(job, stream.quality, stream.extension, _codec(stream.codec))
+        async with AsyncExitStack() as stack:
+            for directory in sorted({target.path.parent.resolve() for target in targets}, key=str):
+                await stack.enter_async_context(library.lock_folder(directory, self._root))
+                library.recover(directory)
+            targets = self._targets(job, stream.quality, stream.extension, _codec(stream.codec))
+            return await self._deliver(job, stream, targets)
+
+    def _plan(self, job: TrackJob, target: _Target, quality: Quality) -> tuple[_Target, bool]:
+        target, matched = self._locate(target, job, quality)
+        if not matched or self._options.force:
+            self._planned_files[target.path] = self._media_identity(job, target, quality)
+            if target.numbered and job.album.type is AlbumType.SINGLE and not matched:
+                self._numbered.add(target.path.parent)
+        return target, matched and not self._options.force
+
+    async def _ready(
+        self, job: TrackJob, targets: tuple[_Target, ...], quality: Quality
+    ) -> tuple[Path | None, ...]:
+        ready: list[Path | None] = []
+        for target in targets:
+            for path, identity in self._candidates(target, job):
+                if not self._matches_profile(target, identity, quality):
+                    continue
+                try:
+                    await self._ports.transcoder.verify(path, job.track.duration or None)
+                except MediaError, OSError:
+                    continue
+                ready.append(path)
+                break
+            else:
+                ready.append(None)
+        return tuple(ready)
+
+    @staticmethod
+    def _outcome(
+        job: TrackJob, status: OutcomeStatus, paths: tuple[Path, ...], quality: Quality
+    ) -> TrackOutcome:
+        return TrackOutcome(
+            job.ref,
+            job.track.title,
+            status,
+            path=paths[0] if paths else None,
+            extra_paths=paths[1:],
+            source=job.source,
+            quality=quality,
+            reason="already downloaded" if status is OutcomeStatus.SKIPPED else None,
+        )
+
+    def _media_identity(
+        self, job: TrackJob, target: _Target, quality: Quality, stream: StreamInfo | None = None
+    ) -> MediaIdentity:
+        return MediaIdentity(
+            job.track.id,
+            job.album.id,
+            job.album.type,
+            job.album.release_date,
+            layout_source(job.source),
+            self._ports.clock.now(),
+            quality,
+            target.role,
+            target.numbered,
+            codec=target.codec,
+            profile=target.profile,
+            placement=target.nominal,
+            bit_depth=stream.bit_depth if stream and target.role == "original" else None,
+            sample_rate=stream.sample_rate if stream and target.role == "original" else None,
+            isrc=job.track.isrc,
+        )
 
     async def _stream(self, job: TrackJob) -> StreamInfo:
         if self._options.require_flac:
@@ -310,54 +581,204 @@ class _Run:
 
         reason = f"No stream for track {job.track.id}"
         all_not_ready = True
-        for quality in job.quality.fallbacks():
+        qualities = (job.quality,) if self._options.strict_quality else job.quality.fallbacks()
+        for quality in qualities:
             try:
-                return await self._ports.streams.get_stream(job.track.id, quality)
+                stream = await self._ports.streams.get_stream(job.track.id, quality)
+                if self._options.strict_quality and stream.quality is not quality:
+                    raise NotStreamableError(f"Exact quality {quality.value} is unavailable")
+                return stream
             except NotStreamableError as error:
                 all_not_ready = all_not_ready and isinstance(error, AssetNotReadyError)
                 reason = str(error) or reason
-        if all_not_ready and job.track.streamable:
+        if all_not_ready and job.track.streamable and not self._options.strict_quality:
             raise PlaybackDeniedError(PLAYBACK_DENIED)
         raise NotStreamableError(reason)
 
-    async def _deliver(self, job: TrackJob, stream: StreamInfo) -> TrackOutcome:
-        metadata = self._options.metadata
-        final = job.path(stream.extension)
-        lyrics = await self._lyrics(job)
+    async def _deliver(
+        self, job: TrackJob, stream: StreamInfo, targets: tuple[_Target, ...]
+    ) -> TrackOutcome:
+        flags = self._options.metadata
         cover, warnings = await self._embedded_cover(job)
         tags = TrackTags(
             job,
             stream,
             cover=cover,
-            lyrics=lyrics if metadata.embed_lyrics else None,
-            credits=job.credits if metadata.credits else None,
-            replaygain=metadata.replaygain,
-            exclude_tags=frozenset(metadata.exclude_tags),
+            lyrics=await self._lyrics(job),
+            credits=job.credits if flags.credits else None,
+            replaygain=flags.replaygain,
+            exclude_tags=frozenset(flags.exclude_tags),
         )
-
-        await self._fetch(job, stream, final, tags)
-        warnings += await self._sidecars(job, final, lyrics)
+        ready = (
+            tuple(None for _ in targets)
+            if self._options.force
+            else await self._ready(job, targets, stream.quality)
+        )
+        paths: list[Path] = []
+        source: Path | None = None
         try:
-            path, extra_paths = await self._convert(final, tags)
+            for target, existing in zip(targets, ready, strict=True):
+                path = existing or await self._store(target, tags, source)
+                paths.append(path)
+                if target.role == "original":
+                    source = path
         except FATAL_ERRORS:
             raise
-        except (ServiceError, OSError) as error:
-            reason = f"Conversion failed: {error}"
-            failed = self._outcome(job, OutcomeStatus.FAILED, final)
-            return replace(failed, reason=reason, quality=stream.quality)
+        except (ServiceError, OSError) as exc:
+            result = self._outcome(job, OutcomeStatus.FAILED, tuple(paths), stream.quality)
+            return replace(result, reason=str(exc))
+        wrote = None in ready
+        if wrote and paths:
+            cover_warning = await self._save_cover(job, paths[0])
+            if cover_warning is not None:
+                warnings += (cover_warning,)
+        status = OutcomeStatus.DOWNLOADED if wrote else OutcomeStatus.SKIPPED
+        result = self._outcome(job, status, tuple(paths), stream.quality)
+        return replace(result, warnings=warnings)
 
-        await self._record(job, stream, path, extra_paths)
-        downloaded = self._outcome(job, OutcomeStatus.DOWNLOADED, path)
-        return replace(
-            downloaded,
-            extra_paths=extra_paths,
-            quality=stream.quality,
-            warnings=warnings,
-        )
+    async def _store(self, target: _Target, tags: TrackTags, source: Path | None) -> Path:
+        job, stream = tags.job, tags.stream
+        located, owned = self._locate(target, job, stream.quality)
+        if owned and not self._options.force:
+            located = self._available(located, first=2)
+            owned = False
+        tags = replace(tags, identity=self._media_identity(job, located, stream.quality, stream))
+        part = self._temporary(located.path)
+        try:
+            if located.role == "original":
+                await self._fetch(job, stream, part, tags)
+            else:
+                await self._convert_part(tags, part, source)
+            await self._ports.run_blocking(self._publish, part, located.path, owned)
+        finally:
+            part.unlink(missing_ok=True)
+        if located.numbered and job.album.type is AlbumType.SINGLE and not owned:
+            self._numbered.add(located.path.parent)
+        return located.path
+
+    async def _convert_part(self, tags: TrackTags, part: Path, source: Path | None) -> None:
+        job, stream = tags.job, tags.stream
+        conversion = self._options.conversion
+        if conversion is None:
+            raise MediaError("No conversion profile for the output")
+        if source is None and not self._options.force:
+            original = self._target(job, stream.quality, stream.extension, _codec(stream.codec))
+            [source] = await self._ready(job, (original,), stream.quality)
+        temporary = None
+        try:
+            if source is None:
+                temporary = self._temporary(part.with_suffix(f".{stream.extension}"))
+                await self._fetch(job, stream, temporary, None)
+                source = temporary
+            await self._ports.transcoder.convert(source, part, conversion)
+            await self._tag_verify(job, part, tags)
+        finally:
+            if temporary is not None:
+                temporary.unlink(missing_ok=True)
+
+    @staticmethod
+    def _publish(part: Path, target: Path, owned: bool) -> None:
+        with part.open("rb") as audio:
+            os.fsync(audio.fileno())
+        if owned:
+            os.replace(part, target)
+        else:
+            os.link(part, target, follow_symlinks=False)
+
+    def _available(self, target: _Target, first: int = 1) -> _Target:
+        nominal = target.path.with_name(target.nominal)
+        taken = self._folder_entries(nominal.parent)
+        number = first
+        candidate = nominal if first == 1 else nominal.with_stem(f"{nominal.stem} ({number})")
+        while candidate.name.casefold() in taken:
+            number += 1
+            candidate = nominal.with_stem(f"{nominal.stem} ({number})")
+        return replace(target, path=candidate)
+
+    @staticmethod
+    def _temporary(path: Path) -> Path:
+        return path.with_name(f".uyerip-part-{uuid4().hex}{path.suffix}")
+
+    async def _tag_verify(self, job: TrackJob, part: Path, tags: TrackTags) -> None:
+        await self._ports.run_blocking(self._ports.tagger.write, part, tags)
+        await self._ports.transcoder.verify(part, job.track.duration or None)
+
+    async def _fetch(
+        self, job: TrackJob, stream: StreamInfo, part: Path, tags: TrackTags | None
+    ) -> None:
+        for attempt in range(self._options.verification_retries + 1):
+            try:
+                await self._ports.fetcher.fetch(stream, part, self._progress(job))
+                if tags is None:
+                    await self._ports.transcoder.verify(part, job.track.duration or None)
+                else:
+                    await self._tag_verify(job, part, tags)
+            except MediaError:
+                await self._ports.run_blocking(part.unlink, missing_ok=True)
+                if attempt >= self._options.verification_retries:
+                    raise
+                replacement = await self._ports.streams.get_stream(job.track.id, stream.quality)
+                if (
+                    replacement.extension != stream.extension
+                    or replacement.quality is not stream.quality
+                    or _codec(replacement.codec) != _codec(stream.codec)
+                ):
+                    raise MediaError(
+                        "The replacement stream differs from the requested format"
+                    ) from None
+                stream = replacement
+            else:
+                return
+
+    async def _verified_renames(self, directory: Path) -> dict[Path, Path]:
+        verified: set[Path] = set()
+        unreadable: set[Path] = set()
+
+        def read(path: Path) -> MediaIdentity | None:
+            return None if path in unreadable else self._identity(path)
+
+        while True:
+            moves = await self._ports.run_blocking(library.renames, directory, read)
+            pending = moves.keys() - verified
+            if not pending:
+                return moves
+            for path in pending:
+                try:
+                    await self._ports.transcoder.verify(path)
+                except MediaError, OSError:
+                    unreadable.add(path)
+                else:
+                    verified.add(path)
+
+    async def _renumber(self) -> None:
+        if self._options.layout.singles_numbering != "chronological":
+            return
+        for directory in sorted(self._numbered):
+            if self._options.dry_run:
+                entries = {
+                    path: identity
+                    for path, identity in self._planned_files.items()
+                    if path.parent == directory
+                }
+                self.moves.update(library.renames(directory, self._identity, entries))
+                continue
+            try:
+                async with library.lock_folder(directory, self._root):
+                    library.recover(directory)
+                    moves = await self._verified_renames(directory)
+                    library.apply_renames(directory, moves)
+                    self.moves.update(moves)
+            except (StorageError, OSError) as exc:
+                index = next(self._order)
+                self._finish(
+                    index,
+                    TrackOutcome(
+                        self._refs[0], directory.name, OutcomeStatus.FAILED, reason=str(exc)
+                    ),
+                )
 
     async def _lyrics(self, job: TrackJob) -> Lyrics | None:
-        metadata = self._options.metadata
-        if not (metadata.embed_lyrics or metadata.write_lrc):
+        if not self._options.metadata.embed_lyrics:
             return None
         try:
             return await self._ports.catalog.get_lyrics(job.track.id)
@@ -379,18 +800,6 @@ class _Run:
             f"{cover_id}:{size_px}", lambda: artwork.get_cover(cover_id, size_px)
         )
 
-    async def _fetch(self, job: TrackJob, stream: StreamInfo, final: Path, tags: TrackTags) -> None:
-        ports = self._ports
-        part = part_path(final)
-        part.parent.mkdir(parents=True, exist_ok=True)
-        try:
-            await ports.fetcher.fetch(stream, part, self._progress(job))
-            await ports.run_blocking(ports.tagger.write, part, tags)
-            os.replace(part, final)
-        except BaseException:
-            _remove(part)
-            raise
-
     def _progress(self, job: TrackJob) -> ByteProgress:
         last = -PROGRESS_STEP_BYTES
 
@@ -403,23 +812,11 @@ class _Run:
 
         return report
 
-    async def _sidecars(self, job: TrackJob, final: Path, lyrics: Lyrics | None) -> tuple[str, ...]:
-        warnings: list[str] = []
-        if self._options.metadata.write_lrc and lyrics is not None:
-            try:
-                await self._ports.run_blocking(
-                    self._ports.write_lrc, final.with_suffix(".lrc"), lyrics
-                )
-            except OSError as error:
-                warnings.append(f"Lyrics file not written: {error}")
-        warning = await self._save_cover(job)
-        if warning is not None:
-            warnings.append(warning)
-        return tuple(warnings)
-
-    async def _save_cover(self, job: TrackJob) -> str | None:
+    async def _save_cover(self, job: TrackJob, audio: Path) -> str | None:
         artwork = self._options.artwork
-        directory = cover_directory(job, self._options.naming)
+        directory = cover_directory(replace(job, directory=audio.parent), self._options.naming)
+        if job.source is not None and layout_source(job.source) in {"track", "favorites:tracks"}:
+            return None
         if not artwork.save or job.cover_id is None or directory is None:
             return None
         if directory in self._cover_dirs:
@@ -435,90 +832,3 @@ class _Run:
         except (ServiceError, OSError) as error:
             return f"Cover not saved: {error}"
         return None
-
-    async def _convert(self, final: Path, tags: TrackTags) -> tuple[Path, tuple[Path, ...]]:
-        conversion = self._options.conversion
-        if conversion is None:
-            return final, ()
-
-        ports = self._ports
-        target = conversion_target(final, conversion)
-        part = part_path(target)
-        try:
-            await ports.transcoder.convert(final, part, conversion)
-            if not part.is_file() or part.stat().st_size == 0:
-                raise MediaError(f"Conversion produced no output for {final.name}")
-            await ports.run_blocking(ports.tagger.write, part, tags)
-            os.replace(part, target)
-        except BaseException:
-            _remove(part)
-            raise
-
-        if conversion.mode is ConversionMode.COPY:
-            return final, (target,)
-        if target != final:
-            _remove(final)
-        return target, ()
-
-    async def _record(
-        self, job: TrackJob, stream: StreamInfo, path: Path, extra_paths: tuple[Path, ...]
-    ) -> None:
-        if not self._options.use_db:
-            return
-        ports = self._ports
-        record = DownloadRecord(
-            track_id=job.track.id,
-            path=path,
-            quality=stream.quality,
-            downloaded_at=ports.clock.now(),
-            bit_depth=stream.bit_depth,
-            sample_rate=stream.sample_rate,
-            isrc=job.track.isrc,
-            album_id=job.album.id,
-            extra_paths=extra_paths,
-        )
-        await ports.run_blocking(ports.ledger.record_download, record)
-
-    async def _write_playlists(self) -> None:
-        if self._options.dry_run:
-            return
-        for playlist in self._playlists:
-            text = "\n".join(self._m3u8_lines(playlist)) + "\n"
-            try:
-                await self._ports.run_blocking(_write_text_atomic, playlist.path, text)
-            except OSError as error:
-                outcome = failed_outcome(playlist.ref, playlist.title, error, playlist.ref)
-                # Not a track: the event would advance the sink's track counter past its total.
-                self._outcomes[next(self._order)] = outcome
-
-    def _m3u8_lines(self, playlist: PlaylistFile) -> list[str]:
-        lines = ["#EXTM3U"]
-        for job in playlist.entries:
-            path = _playable_path(self._results.get(job_key(job)))
-            if path is None:
-                continue
-            relative = Path(os.path.relpath(path, playlist.path.parent)).as_posix()
-            track = job.track
-            lines += [f"#EXTINF:{track.duration},{track.artist} - {track.title}", relative]
-        return lines
-
-
-def _write_text_atomic(path: Path, text: str) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    temp = part_path(path)
-    try:
-        temp.write_text(text, encoding="utf-8")
-        os.replace(temp, path)
-    except BaseException:
-        _remove(temp)
-        raise
-
-
-def _playable_path(outcome: TrackOutcome | None) -> Path | None:
-    if outcome is None or outcome.status not in _PLAYABLE or outcome.path is None:
-        return None
-    return outcome.path if outcome.path.exists() else None
-
-
-def _remove(path: Path) -> None:
-    path.unlink(missing_ok=True)

@@ -1,6 +1,6 @@
 import asyncio
 from collections import Counter
-from collections.abc import Collection, Mapping, Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime
 from pathlib import Path
@@ -18,12 +18,10 @@ from uyerip.services.models import (
     AlbumRef,
     Artist,
     Credits,
-    DownloadRecord,
-    FailureRecord,
     FavoritesKind,
     ItemKind,
-    ItemRef,
     Lyrics,
+    MediaIdentity,
     Mix,
     Playlist,
     Quality,
@@ -237,60 +235,27 @@ class FakeArtwork:
 
 class FakeTagger:
     def __init__(self) -> None:
-        self.written: dict[str, TrackTags] = {}
+        self.written: dict[tuple[str, str], TrackTags] = {}
+        self.identities: dict[tuple[int, int, int], MediaIdentity] = {}
         self.errors: dict[str, BaseException] = {}
 
     def write(self, path: Path, tags: TrackTags) -> None:
         assert path.is_file()
         if tags.job.track.id in self.errors:
             raise self.errors[tags.job.track.id]
-        self.written[path.name] = tags
+        self.written[tags.job.track.id, path.suffix] = tags
+        if tags.identity is not None:
+            self.identities[self.file_key(path)] = tags.identity
 
+    @staticmethod
+    def file_key(path: Path) -> tuple[int, int, int]:
+        stat = path.stat()
+        return stat.st_dev, stat.st_ino, stat.st_mtime_ns
 
-class FakeLedger:
-    def __init__(self) -> None:
-        self.downloads: dict[str, DownloadRecord] = {}
-        self.failures: dict[ItemRef, FailureRecord] = {}
-        self.calls: Counter[str] = Counter()
-        self.failure_error: BaseException | None = None
-        self.check_files = True
-
-    def is_downloaded(self, track_id: str) -> tuple[Path, ...] | None:
-        self.calls["is_downloaded"] += 1
-        record = self.downloads.get(track_id)
-        if record is None or (self.check_files and not record.path.exists()):
+    def read_identity(self, path: Path) -> MediaIdentity | None:
+        if not path.is_file():
             return None
-        return (record.path, *record.extra_paths)
-
-    def record_download(self, record: DownloadRecord) -> None:
-        self.calls["record_download"] += 1
-        self.downloads[record.track_id] = record
-        self.failures.pop(ItemRef(ItemKind.TRACK, record.track_id), None)
-
-    def record_failure(self, ref: ItemRef, reason: str, at: datetime) -> None:
-        self.calls["record_failure"] += 1
-        if self.failure_error is not None:
-            raise self.failure_error
-        previous = self.failures.get(ref)
-        attempts = 1 if previous is None else previous.attempts + 1
-        self.failures[ref] = FailureRecord(ref, reason, attempts, at)
-
-    def list_history(self, limit: int | None = None) -> Sequence[DownloadRecord]:
-        records = list(self.downloads.values())
-        return records if limit is None else records[:limit]
-
-    def forget(self, track_ids: Collection[str]) -> int:
-        return sum(1 for track_id in track_ids if self.downloads.pop(track_id, None))
-
-    def list_failures(self) -> Sequence[FailureRecord]:
-        return list(self.failures.values())
-
-    def clear_failures(self, refs: Collection[ItemRef] | None = None) -> int:
-        self.calls["clear_failures"] += 1
-        targets = list(self.failures) if refs is None else [r for r in refs if r in self.failures]
-        for ref in targets:
-            del self.failures[ref]
-        return len(targets)
+        return self.identities.get(self.file_key(path))
 
 
 class FakeTranscoder:
@@ -298,8 +263,18 @@ class FakeTranscoder:
 
     def __init__(self) -> None:
         self.present = True
+        self.verify_failures = 0
+        self.invalid_paths: set[Path] = set()
         self.result: str | BaseException = "ok"
         self.calls: list[tuple[str, str]] = []
+
+    async def verify(self, path: Path, expected_duration: float | None = None) -> None:
+        await asyncio.sleep(0)
+        if path in self.invalid_paths or not await asyncio.to_thread(path.is_file):
+            raise MediaError(f"Verification failed for {path.name}")
+        if self.verify_failures:
+            self.verify_failures -= 1
+            raise MediaError(f"Verification failed for {path.name}")
 
     def available(self) -> bool:
         return self.present
@@ -355,23 +330,11 @@ class Harness:
     fetcher: FakeFetcher = field(default_factory=FakeFetcher)
     artwork: FakeArtwork = field(default_factory=FakeArtwork)
     tagger: FakeTagger = field(default_factory=FakeTagger)
-    ledger: FakeLedger = field(default_factory=FakeLedger)
     transcoder: FakeTranscoder = field(default_factory=FakeTranscoder)
     sink: ListSink = field(default_factory=ListSink)
     cancel: EventToken = field(default_factory=EventToken)
-    lrc_written: list[Path] = field(default_factory=list)
     covers_saved: list[Path] = field(default_factory=list)
     cover_save_error: OSError | None = None
-    lrc_error: OSError | None = None
-
-    def write_lrc(self, path: Path, lyrics: Lyrics | None) -> bool:
-        if self.lrc_error is not None:
-            raise self.lrc_error
-        if lyrics is None or not lyrics.synced:
-            return False
-        path.write_text(lyrics.synced, encoding="utf-8")
-        self.lrc_written.append(path)
-        return True
 
     def save_cover(self, data: bytes, path: Path) -> None:
         if self.cover_save_error is not None:
@@ -387,9 +350,8 @@ class Harness:
             fetcher=self.fetcher,
             artwork=self.artwork,
             tagger=self.tagger,
-            ledger=self.ledger,
             transcoder=self.transcoder,
             clock=FakeClock(),
-            write_lrc=self.write_lrc,
+            read_identity=self.tagger.read_identity,
             save_cover=self.save_cover,
         )

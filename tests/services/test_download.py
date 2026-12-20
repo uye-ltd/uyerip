@@ -1,5 +1,7 @@
 import asyncio
+import json
 from dataclasses import replace
+from datetime import date
 from pathlib import Path
 
 import pytest
@@ -25,7 +27,6 @@ from uyerip.services.errors import (
     NotFoundError,
     PlaybackDeniedError,
     RunCancelledError,
-    StorageError,
     TidalApiError,
     ToolMissingError,
 )
@@ -45,7 +46,6 @@ from uyerip.services.jobs import (
 )
 from uyerip.services.models import (
     AlbumType,
-    DownloadRecord,
     ItemKind,
     ItemRef,
     Lyrics,
@@ -55,6 +55,7 @@ from uyerip.services.models import (
     Quality,
     RunReport,
 )
+from uyerip.services.naming import LayoutOptions
 
 ALBUM_REF = ItemRef(ItemKind.ALBUM, "10")
 PLAYLIST_REF = ItemRef(ItemKind.PLAYLIST, PLAYLIST_ID)
@@ -83,11 +84,15 @@ async def run(harness: Harness, options: DownloadOptions, *refs: ItemRef) -> Run
 
 
 def files(root: Path) -> list[str]:
-    return sorted(str(path.relative_to(root)) for path in root.rglob("*") if path.is_file())
+    return sorted(
+        str(path.relative_to(root))
+        for path in root.rglob("*")
+        if path.is_file() and not path.name.startswith(".")
+    )
 
 
 def parts(root: Path) -> list[Path]:
-    return list(root.rglob("*.part.*"))
+    return list(root.rglob(".uyerip-part-*"))
 
 
 def by_ref(report: RunReport) -> dict[str, OutcomeStatus]:
@@ -102,7 +107,6 @@ async def test_album_happy_path(harness: Harness, options: DownloadOptions, tmp_
     album_dir = tmp_path / ALBUM_DIR
     assert files(tmp_path) == [
         f"{ALBUM_DIR}/01. Artist - Song 1.flac",
-        f"{ALBUM_DIR}/01. Artist - Song 1.lrc",
         f"{ALBUM_DIR}/02. Artist - Song 2.flac",
         f"{ALBUM_DIR}/cover.jpg",
     ]
@@ -111,14 +115,10 @@ async def test_album_happy_path(harness: Harness, options: DownloadOptions, tmp_
     first = report.outcomes[0]
     assert first.path == album_dir / "01. Artist - Song 1.flac"
     assert (first.quality, first.source, first.warnings) == (Quality.LOSSLESS, ALBUM_REF, ())
-    tags = harness.tagger.written["01. Artist - Song 1.part.flac"]
+    tags = harness.tagger.written["1", ".flac"]
     assert (tags.cover, tags.lyrics, tags.replaygain) == (b"jpeg:cover-10:1280", LYRICS, True)
-    assert harness.tagger.written["02. Artist - Song 2.part.flac"].lyrics is None
+    assert harness.tagger.written["2", ".flac"].lyrics is None
     assert harness.covers_saved == [album_dir / "cover.jpg"]
-    record = harness.ledger.downloads["1"]
-    assert record == DownloadRecord(
-        "1", first.path, Quality.LOSSLESS, NOW, 16, 44100, "ISRC1", "10", ()
-    )
     assert [type(event) for event in harness.sink.events[:1]] == [ItemResolved]
     assert harness.sink.of(ItemResolved)[0].track_count == 2
     assert len(harness.sink.of(TrackStarted)) == len(harness.sink.of(TrackFinished)) == 2
@@ -134,7 +134,6 @@ async def test_one_failing_track_does_not_stop_the_album(
 
     assert by_ref(report) == {"track:1": OutcomeStatus.DOWNLOADED, "track:2": OutcomeStatus.FAILED}
     assert report.outcomes[1].reason == "server error"
-    assert harness.ledger.failures[ItemRef(ItemKind.TRACK, "2")].reason == "server error"
     with pytest.raises(DownloadIncompleteError, match="1 of 2 items failed"):
         require_complete(report)
 
@@ -201,8 +200,6 @@ async def test_asset_not_ready_everywhere_denies_playback_once(
     with pytest.raises(PlaybackDeniedError, match="import-desktop"):
         await run(harness, options)
 
-    assert harness.ledger.failures == {}
-
 
 async def test_asset_not_ready_on_a_non_streamable_track_fails_only_it(
     harness: Harness, options: DownloadOptions
@@ -231,7 +228,7 @@ async def test_asset_not_ready_on_lossless_falls_back_to_high(
     assert report.outcomes[0].quality is Quality.HIGH
 
 
-async def test_skips_tracks_in_the_ledger_unless_forced(
+async def test_skips_verified_tracks_unless_forced(
     harness: Harness, options: DownloadOptions
 ) -> None:
     await run(harness, options)
@@ -241,35 +238,27 @@ async def test_skips_tracks_in_the_ledger_unless_forced(
     forced = await run(harness, replace(options, force=True))
 
     assert skipped.skipped == 2
-    assert skipped.outcomes[0].reason == "already downloaded"
     assert skipped.outcomes[0].path == forced.outcomes[0].path
     assert forced.downloaded == 2
     assert sorted(harness.fetcher.fetched) == ["1", "2"]
 
 
-async def test_without_database_skips_existing_files_only(
+async def test_unmanaged_file_is_preserved(
     harness: Harness, options: DownloadOptions, tmp_path: Path
 ) -> None:
-    options = replace(options, use_db=False, conversion=MP3_REPLACE)
+    options = replace(options, conversion=MP3_REPLACE)
     existing = tmp_path / ALBUM_DIR / "01. Artist - Song 1.mp3"
     existing.parent.mkdir()
     existing.write_bytes(b"x")
 
     report = await run(harness, options)
 
-    assert by_ref(report) == {"track:1": OutcomeStatus.SKIPPED, "track:2": OutcomeStatus.DOWNLOADED}
-    assert report.outcomes[0].path == existing
-    assert harness.ledger.calls == {}
-
-
-async def test_without_database_failures_are_not_recorded(
-    harness: Harness, options: DownloadOptions
-) -> None:
-    harness.streams.errors["1"] = NotFoundError("gone")
-
-    await run(harness, replace(options, use_db=False))
-
-    assert harness.ledger.calls == {}
+    assert by_ref(report) == {
+        "track:1": OutcomeStatus.DOWNLOADED,
+        "track:2": OutcomeStatus.DOWNLOADED,
+    }
+    assert report.outcomes[0].path != existing
+    assert existing.read_bytes() == b"x"
 
 
 @pytest.mark.parametrize(
@@ -298,48 +287,35 @@ async def test_dry_run_plans_paths_without_io(
     assert (outcome.path, *outcome.extra_paths) == tuple(tmp_path / ALBUM_DIR / n for n in names)
     assert files(tmp_path) == []
     assert harness.streams.calls == []
-    assert "record_download" not in harness.ledger.calls
 
 
-async def test_dry_run_does_not_record_failures(harness: Harness, options: DownloadOptions) -> None:
+async def test_dry_run_reports_resolution_failures(
+    harness: Harness, options: DownloadOptions
+) -> None:
     harness.catalog.errors["get_album:10"] = NotFoundError("missing")
 
     report = await run(harness, replace(options, dry_run=True))
 
     assert report.failed == 1
-    assert "record_failure" not in harness.ledger.calls
 
 
-async def test_lyrics_absent_or_failing(
-    harness: Harness, options: DownloadOptions, tmp_path: Path
-) -> None:
+async def test_lyrics_absent_or_failing(harness: Harness, options: DownloadOptions) -> None:
     harness.catalog.errors["get_lyrics:2"] = TidalApiError("lyrics service")
 
     report = await run(harness, options)
 
     assert report.downloaded == 2
-    assert harness.lrc_written == []
     assert all(tags.lyrics is None for tags in harness.tagger.written.values())
 
 
 async def test_lyrics_and_credits_turned_off(harness: Harness, options: DownloadOptions) -> None:
-    metadata = MetadataOptions(embed_lyrics=False, write_lrc=False, credits=False)
+    metadata = MetadataOptions(embed_lyrics=False, credits=False)
 
     await run(harness, replace(options, metadata=metadata))
 
     assert not any(
         key.startswith(("get_lyrics", "get_album_credits")) for key in harness.catalog.calls
     )
-
-
-async def test_lrc_failure_is_a_warning(harness: Harness, options: DownloadOptions) -> None:
-    harness.catalog.lyrics["1"] = LYRICS
-    harness.lrc_error = OSError("disk full")
-
-    report = await run(harness, options)
-
-    assert report.outcomes[0].status is OutcomeStatus.DOWNLOADED
-    assert report.outcomes[0].warnings == ("Lyrics file not written: disk full",)
 
 
 async def test_cover_failure_is_not_fatal(harness: Harness, options: DownloadOptions) -> None:
@@ -350,7 +326,7 @@ async def test_cover_failure_is_not_fatal(harness: Harness, options: DownloadOpt
     assert report.downloaded == 2
     warnings = {warning for outcome in report.outcomes for warning in outcome.warnings}
     assert warnings == {"Cover not embedded: cdn down", "Cover not saved: cdn down"}
-    assert harness.tagger.written["01. Artist - Song 1.part.flac"].cover is None
+    assert harness.tagger.written["1", ".flac"].cover is None
 
 
 async def test_cover_save_failure_and_existing_cover(
@@ -360,9 +336,12 @@ async def test_cover_save_failure_and_existing_cover(
 
     failed = await run(harness, options)
     harness.cover_save_error = None
-    harness.ledger.downloads.clear()
-    (tmp_path / ALBUM_DIR / "cover.jpg").write_bytes(b"old")
-    await run(harness, options)
+    cover = tmp_path / ALBUM_DIR / "cover.jpg"
+    cover.write_bytes(b"old")
+    with_existing_cover = await run(harness, replace(options, quality=Quality.HIGH))
+
+    assert with_existing_cover.downloaded == 2
+    assert cover.read_bytes() == b"old"
 
     warnings = [warning for outcome in failed.outcomes for warning in outcome.warnings]
     assert warnings == ["Cover not saved: read-only"]
@@ -419,8 +398,7 @@ async def test_conversion_copy_keeps_both(
     outcome = report.outcomes[0]
     assert outcome.path == album_dir / "01. Artist - Song 1.flac"
     assert outcome.extra_paths == (album_dir / "01. Artist - Song 1.mp3",)
-    assert harness.ledger.downloads["1"].extra_paths == outcome.extra_paths
-    assert "01. Artist - Song 1.part.mp3" in harness.tagger.written
+    assert ("1", ".mp3") in harness.tagger.written
     assert all(path.exists() for path in (outcome.path, *outcome.extra_paths))
 
 
@@ -435,7 +413,6 @@ async def test_conversion_replace_removes_original(
         f"{ALBUM_DIR}/cover.jpg",
     ]
     assert report.outcomes[0].extra_paths == ()
-    assert harness.ledger.downloads["1"].path == tmp_path / ALBUM_DIR / "01. Artist - Song 1.mp3"
 
 
 async def test_same_codec_replace_overwrites_and_copy_gets_suffix(tmp_path: Path) -> None:
@@ -453,21 +430,8 @@ async def test_same_codec_replace_overwrites_and_copy_gets_suffix(tmp_path: Path
     assert part_path(source) == tmp_path / "a.part.flac"
 
 
-async def test_same_codec_replace_keeps_one_file(
-    harness: Harness, options: DownloadOptions, tmp_path: Path
-) -> None:
-    conversion = ConversionOptions(codec=Codec.FLAC, mode=ConversionMode.REPLACE, bit_depth=16)
-
-    report = await run(harness, replace(options, conversion=conversion))
-
-    assert report.downloaded == 2
-    assert (
-        (tmp_path / ALBUM_DIR / "01. Artist - Song 1.flac").read_bytes().startswith(b"converted:")
-    )
-
-
 @pytest.mark.parametrize("result", ["fail", "empty"])
-async def test_failed_conversion_keeps_original(
+async def test_failed_mp3_only_conversion_leaves_no_audio(
     harness: Harness, options: DownloadOptions, tmp_path: Path, result: str
 ) -> None:
     harness.transcoder.result = result
@@ -477,15 +441,9 @@ async def test_failed_conversion_keeps_original(
     outcome = report.outcomes[0]
     assert outcome.status is OutcomeStatus.FAILED
     assert outcome.reason is not None
-    assert outcome.reason.startswith("Conversion failed")
-    assert outcome.path == tmp_path / ALBUM_DIR / "01. Artist - Song 1.flac"
-    assert files(tmp_path) == [
-        f"{ALBUM_DIR}/01. Artist - Song 1.flac",
-        f"{ALBUM_DIR}/02. Artist - Song 2.flac",
-        f"{ALBUM_DIR}/cover.jpg",
-    ]
-    assert harness.ledger.downloads == {}
-    assert ItemRef(ItemKind.TRACK, "1") in harness.ledger.failures
+    assert outcome.path is None
+    assert files(tmp_path) == []
+    assert not parts(tmp_path)
 
 
 async def test_missing_transcoder_aborts_before_downloads(
@@ -581,11 +539,15 @@ async def test_task_cancellation_propagates_and_cleans_parts(
 
 
 async def test_concurrency_limit(harness: Harness, options: DownloadOptions) -> None:
-    album = replace(make_album("50", "Big"), tracktotal=6)
-    harness.catalog.add_album(album, [make_track(str(n), album, n - 50) for n in range(51, 57)])
+    refs = []
+    for number in range(50, 56):
+        album_id = str(number)
+        album = make_album(album_id, album_id)
+        harness.catalog.add_album(album, [make_track(album_id, album)])
+        refs.append(ItemRef(ItemKind.ALBUM, album_id))
     harness.fetcher.delay = 0.01
 
-    report = await run(harness, replace(options, max_concurrent=2), ItemRef(ItemKind.ALBUM, "50"))
+    report = await run(harness, replace(options, max_concurrent=2), *refs)
 
     assert report.downloaded == 6
     assert harness.fetcher.max_in_flight == 2
@@ -615,18 +577,6 @@ async def test_failed_ref_does_not_stop_the_next(
         "track:2": OutcomeStatus.DOWNLOADED,
     }
     assert report.outcomes[0].source == missing
-    assert harness.ledger.failures[missing].reason == "Album 99 not found"
-
-
-async def test_ledger_failure_while_recording_failure_is_ignored(
-    harness: Harness, options: DownloadOptions
-) -> None:
-    harness.streams.errors["1"] = NotFoundError("gone")
-    harness.ledger.failure_error = StorageError("locked")
-
-    report = await run(harness, options)
-
-    assert report.failed == 1
 
 
 def _playlist_setup(harness: Harness) -> None:
@@ -638,7 +588,7 @@ def _playlist_setup(harness: Harness) -> None:
     harness.catalog.playlists[PLAYLIST_ID] = (playlist, tracks)
 
 
-async def test_playlist_folder_layout_and_m3u8(
+async def test_playlist_folder_layout(
     harness: Harness, options: DownloadOptions, tmp_path: Path
 ) -> None:
     _playlist_setup(harness)
@@ -650,18 +600,12 @@ async def test_playlist_folder_layout_and_m3u8(
     assert files(tmp_path) == [
         "Mix Tape/01. Artist - Song 61.flac",
         "Mix Tape/02. Artist - Song 2.flac",
-        "Mix Tape/Mix Tape.m3u8",
     ]
-    assert (tmp_path / "Mix Tape" / "Mix Tape.m3u8").read_text(encoding="utf-8") == (
-        "#EXTM3U\n"
-        "#EXTINF:180,Artist - Song 61\n01. Artist - Song 61.flac\n"
-        "#EXTINF:180,Artist - Song 2\n02. Artist - Song 2.flac\n"
-    )
-    tags = harness.tagger.written["02. Artist - Song 2.part.flac"].job
+    tags = harness.tagger.written["2", ".flac"].job
     assert (tags.tag_album, tags.tag_tracknumber, tags.tag_tracktotal) == ("Mix Tape", 2, 3)
 
 
-async def test_playlist_library_layout_and_m3u8(
+async def test_playlist_library_layout(
     harness: Harness, options: DownloadOptions, tmp_path: Path
 ) -> None:
     _playlist_setup(harness)
@@ -676,68 +620,9 @@ async def test_playlist_library_layout_and_m3u8(
         f"{ALBUM_DIR}/cover.jpg",
         "Artist - 2020 - Other/01. Artist - Song 61.flac",
         "Artist - 2020 - Other/cover.jpg",
-        "Mix Tape.m3u8",
-    ]
-    lines = (tmp_path / "Mix Tape.m3u8").read_text(encoding="utf-8").splitlines()
-    assert lines[2::2] == [
-        "Artist - 2020 - Other/01. Artist - Song 61.flac",
-        f"{ALBUM_DIR}/02. Artist - Song 2.flac",
-        f"{ALBUM_DIR}/01. Artist - Song 1.flac",
     ]
     assert harness.catalog.calls["get_album:10"] == 1
     assert sorted(harness.fetcher.fetched) == ["1", "2", "61"]
-
-
-async def test_m3u8_skipped_in_dry_run_and_failure_is_reported(
-    harness: Harness, options: DownloadOptions, tmp_path: Path
-) -> None:
-    _playlist_setup(harness)
-    await run(harness, replace(options, dry_run=True), PLAYLIST_REF)
-    assert files(tmp_path) == []
-    (tmp_path / "Mix Tape" / "Mix Tape.m3u8").mkdir(parents=True)
-
-    report = await run(harness, options, PLAYLIST_REF)
-
-    assert by_ref(report)[str(PLAYLIST_REF)] is OutcomeStatus.FAILED
-    assert not parts(tmp_path)
-
-
-async def test_m3u8_leaves_out_missing_files(
-    harness: Harness, options: DownloadOptions, tmp_path: Path
-) -> None:
-    _playlist_setup(harness)
-    harness.ledger.check_files = False
-    gone = tmp_path / "gone.flac"
-    harness.ledger.downloads["1"] = DownloadRecord("1", gone, Quality.LOSSLESS, NOW)
-
-    report = await run(harness, options, PLAYLIST_REF)
-
-    assert by_ref(report)["track:1"] is OutcomeStatus.SKIPPED
-    text = (tmp_path / "Mix Tape" / "Mix Tape.m3u8").read_text(encoding="utf-8")
-    assert "gone" not in text
-    assert text.count("#EXTINF") == 2
-
-
-async def test_playlist_track_failure_is_recorded_under_the_playlist(
-    harness: Harness, options: DownloadOptions
-) -> None:
-    _playlist_setup(harness)
-    harness.streams.errors["61"] = TidalApiError("server error")
-
-    await run(harness, options, PLAYLIST_REF)
-
-    assert PLAYLIST_REF in harness.ledger.failures
-    assert ItemRef(ItemKind.TRACK, "61") not in harness.ledger.failures
-
-
-async def test_album_track_failure_is_recorded_under_the_track(
-    harness: Harness, options: DownloadOptions
-) -> None:
-    harness.streams.errors["2"] = TidalApiError("server error")
-
-    await run(harness, options, ALBUM_REF)
-
-    assert list(harness.ledger.failures) == [ItemRef(ItemKind.TRACK, "2")]
 
 
 async def test_dry_run_uses_the_planned_quality(
@@ -785,13 +670,225 @@ async def test_item_resolved_counts_failed_tracks(
     assert resolved.track_count == 3
 
 
-async def test_m3u8_failure_emits_no_track_event(
+async def test_strict_quality_does_not_fall_back(
+    harness: Harness, options: DownloadOptions
+) -> None:
+    harness.streams.allowed["1"] = {Quality.HIGH}
+
+    report = await run(harness, replace(options, strict_quality=True))
+
+    assert report.outcomes[0].status is OutcomeStatus.FAILED
+    assert [quality for track_id, quality in harness.streams.calls if track_id == "1"] == [
+        Quality.LOSSLESS
+    ]
+
+
+async def test_verification_failure_retries_with_a_fresh_stream(
     harness: Harness, options: DownloadOptions, tmp_path: Path
 ) -> None:
-    _playlist_setup(harness)
-    (tmp_path / "Mix Tape" / "Mix Tape.m3u8").mkdir(parents=True)
+    harness.transcoder.verify_failures = 1
+    track = ItemRef(ItemKind.TRACK, "1")
 
-    await run(harness, options, PLAYLIST_REF)
+    report = await run(harness, options, track)
 
-    finished = [e for e in harness.sink.events if isinstance(e, TrackFinished)]
-    assert len(finished) == 3
+    assert report.downloaded == 1
+    assert harness.fetcher.fetched == ["1", "1"]
+    assert harness.streams.calls == [("1", Quality.LOSSLESS), ("1", Quality.LOSSLESS)]
+    assert not parts(tmp_path)
+
+
+async def test_failed_forced_replacement_preserves_verified_original(
+    harness: Harness, options: DownloadOptions, tmp_path: Path
+) -> None:
+    track = ItemRef(ItemKind.TRACK, "1")
+    original = await run(harness, options, track)
+    path = original.outcomes[0].path
+    assert path is not None
+    inode = path.stat().st_ino
+    harness.transcoder.verify_failures = 1
+
+    report = await run(harness, replace(options, force=True, verification_retries=0), track)
+
+    assert report.failed == 1
+    assert path.stat().st_ino == inode
+    assert not parts(tmp_path)
+
+
+async def test_both_formats_keep_verified_flac_on_conversion_failure(
+    harness: Harness, options: DownloadOptions, tmp_path: Path
+) -> None:
+    track = ItemRef(ItemKind.TRACK, "1")
+    harness.transcoder.result = "fail"
+
+    report = await run(harness, replace(options, conversion=MP3_COPY), track)
+
+    assert report.failed == 1
+    path = report.outcomes[0].path
+    assert path is not None
+    assert path.suffix == ".flac"
+    assert path.is_file()
+    assert all(not name.endswith(".mp3") for name in files(tmp_path))
+    assert not parts(tmp_path)
+
+    harness.transcoder.result = "ok"
+    retried = await run(harness, replace(options, conversion=MP3_COPY), track)
+
+    assert retried.downloaded == 1
+    assert retried.outcomes[0].path == path
+    assert len(retried.outcomes[0].extra_paths) == 1
+    assert harness.fetcher.fetched == ["1"]
+
+
+@pytest.mark.parametrize("conversion", [None, MP3_COPY, MP3_REPLACE])
+async def test_resolved_direct_track_is_reused_when_catalog_no_longer_has_it(
+    harness: Harness, options: DownloadOptions, conversion: ConversionOptions | None
+) -> None:
+    options = replace(options, layout=LayoutOptions(enabled=True), conversion=conversion)
+    track = ItemRef(ItemKind.TRACK, "1")
+    original = await run(harness, options, track)
+    harness.catalog.errors["get_track:1"] = NotFoundError("gone")
+
+    reused = await run(harness, options, track)
+    planned = await run(harness, replace(options, dry_run=True), track)
+    forced = await run(harness, replace(options, force=True), track)
+
+    assert reused.skipped == planned.skipped == 1
+    assert reused.outcomes[0].path == original.outcomes[0].path
+    assert reused.outcomes[0].extra_paths == original.outcomes[0].extra_paths
+    assert forced.failed == 1
+
+
+async def test_unavailable_direct_track_requires_compatible_verified_outputs(
+    harness: Harness, options: DownloadOptions
+) -> None:
+    options = replace(options, layout=LayoutOptions(enabled=True), conversion=MP3_COPY)
+    track = ItemRef(ItemKind.TRACK, "1")
+    await run(harness, options, track)
+    harness.catalog.errors["get_track:1"] = NotFoundError("gone")
+    harness.transcoder.verify_failures = 1
+
+    invalid = await run(harness, options, track)
+    strict = await run(harness, replace(options, quality=Quality.HIGH, strict_quality=True), track)
+    different_profile = await run(
+        harness, replace(options, conversion=replace(MP3_COPY, mp3_vbr_quality=2)), track
+    )
+
+    assert invalid.failed == strict.failed == different_profile.failed == 1
+
+
+async def test_older_single_renumbers_existing_files_and_dry_run_previews_changes(
+    harness: Harness, options: DownloadOptions, tmp_path: Path
+) -> None:
+    later = replace(make_album("20"), type=AlbumType.SINGLE)
+    earlier = replace(make_album("30"), type=AlbumType.SINGLE, release_date=date(2019, 1, 1))
+    harness.catalog.add_album(later, [make_track("21", later)])
+    harness.catalog.add_album(earlier, [make_track("31", earlier)])
+    options = replace(
+        options,
+        layout=LayoutOptions(enabled=True, singles_numbering="chronological"),
+        conversion=MP3_COPY,
+    )
+    later_ref = ItemRef(ItemKind.ALBUM, later.id)
+    earlier_ref = ItemRef(ItemKind.ALBUM, earlier.id)
+    await run(harness, options, later_ref)
+    directory = tmp_path / "Artist" / "Singles"
+    old = directory / "01. Song 21.flac"
+    inode = old.stat().st_ino
+
+    planned = await run(harness, replace(options, dry_run=True), earlier_ref)
+
+    assert old.is_file()
+    assert len(planned.renames) == 4
+
+    actual = await run(harness, options, earlier_ref)
+    again = await run(harness, options, later_ref, earlier_ref)
+
+    assert dict(actual.renames) == dict(planned.renames)
+    assert (directory / "02. Song 21.flac").stat().st_ino == inode
+    assert actual.outcomes[0].path == directory / "01. Song 31.flac"
+    assert actual.outcomes[0].extra_paths == (directory / "01. Song 31.mp3",)
+    assert again.skipped == 2
+
+
+async def test_invalid_existing_download_is_preserved_and_valid_sibling_is_reused(
+    harness: Harness, options: DownloadOptions
+) -> None:
+    track = ItemRef(ItemKind.TRACK, "1")
+    first = await run(harness, options, track)
+    original = first.outcomes[0].path
+    assert original is not None
+    inode = original.stat().st_ino
+    harness.transcoder.invalid_paths.add(original)
+
+    refreshed = await run(harness, options, track)
+    reused = await run(harness, options, track)
+
+    assert original.stat().st_ino == inode
+    good = original.with_stem(f"{original.stem} (2)")
+    assert refreshed.outcomes[0].path == reused.outcomes[0].path == good
+    assert reused.skipped == 1
+    assert harness.fetcher.fetched == ["1", "1"]
+
+
+async def test_interrupted_rename_recovers_before_existing_file_check(
+    harness: Harness, options: DownloadOptions
+) -> None:
+    track = ItemRef(ItemKind.TRACK, "1")
+    first = await run(harness, options, track)
+    original = first.outcomes[0].path
+    assert original is not None
+    staged = original.with_name(".uyerip-move-original")
+    journal = original.with_name(".uyerip-renumber.json")
+    inode = original.stat().st_ino
+    original.rename(staged)
+    journal.write_text(
+        json.dumps(
+            {"phase": "publish", "moves": [[original.name, staged.name, original.name, inode]]},
+        ),
+    )
+    harness.streams.calls.clear()
+
+    resumed = await run(harness, options, track)
+
+    assert resumed.skipped == 1
+    assert not harness.streams.calls
+    assert original.stat().st_ino == inode
+    assert not staged.exists()
+    assert not journal.exists()
+
+
+async def test_same_codec_conversion_copy_uses_suffix(
+    harness: Harness, options: DownloadOptions
+) -> None:
+    report = await run(
+        harness,
+        replace(options, conversion=ConversionOptions(codec=Codec.FLAC)),
+        ItemRef(ItemKind.TRACK, "1"),
+    )
+
+    outcome = report.outcomes[0]
+    assert outcome.path is not None
+    assert outcome.extra_paths == (outcome.path.with_stem(f"{outcome.path.stem} (FLAC)"),)
+
+
+async def test_chronological_preserves_unreadable_owned_single(
+    harness: Harness, options: DownloadOptions, tmp_path: Path
+) -> None:
+    later = replace(make_album("20"), type=AlbumType.SINGLE)
+    earlier = replace(make_album("30"), type=AlbumType.SINGLE, release_date=date(2019, 1, 1))
+    harness.catalog.add_album(later, [make_track("21", later)])
+    harness.catalog.add_album(earlier, [make_track("31", earlier)])
+    options = replace(
+        options, layout=LayoutOptions(enabled=True, singles_numbering="chronological")
+    )
+    await run(harness, options, ItemRef(ItemKind.ALBUM, later.id))
+    directory = tmp_path / "Artist" / "Singles"
+    old = directory / "01. Song 21.flac"
+    inode = old.stat().st_ino
+    harness.transcoder.invalid_paths.add(old)
+
+    actual = await run(harness, options, ItemRef(ItemKind.ALBUM, earlier.id))
+
+    assert not actual.renames
+    assert old.stat().st_ino == inode
+    assert actual.outcomes[0].path == directory / "02. Song 31.flac"

@@ -147,6 +147,8 @@ def render_report(console: Console, report: RunReport) -> None:
     """Print the outcome table and the summary line."""
     if report.outcomes:
         console.print(report_table(report))
+    for old, new in report.renames:
+        console.print(f"Renamed {escape(str(old))} → {escape(str(new))}")
     console.print(summary_line(report))
 
 
@@ -171,3 +173,4 @@ def render_run(app_context: AppContext, report: RunReport) -> None:
         echo_json(report.to_dict())
     else:
         render_report(app_context.console, report)
+        app_context.console.print(f"Request ID: {escape(report.request_id)}")

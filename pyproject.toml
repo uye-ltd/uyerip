@@ -269,14 +269,14 @@ exhaustive = true
 name = "CLI command modules are independent"
 type = "layers"
 containers = ["uyerip.cli.commands"]
-layers = ["download | search | auth | history | failed | config | completion"]
+layers = ["download | retry | search | auth | history | config | completion"]
 exhaustive = true
 
 [[tool.importlinter.contracts]]
 name = "Runtime modules layers"
 type = "layers"
 containers = ["uyerip.runtime"]
-layers = ["runtime", "options | control"]
+layers = ["runtime", "journal | options", "control"]
 exhaustive = true
 
 [[tool.importlinter.contracts]]
@@ -291,9 +291,9 @@ name = "Service modules layers"
 type = "layers"
 containers = ["uyerip.services"]
 layers = [
-    "failed | worker",
+    "worker",
     "download",
-    "resolve | search | history | auth",
+    "resolve | search | auth | library",
     "concurrency",
     "ports",
     "jobs",
@@ -308,7 +308,7 @@ exhaustive = true
 name = "Adapter modules layers"
 type = "layers"
 containers = ["uyerip.adapters"]
-layers = ["fetch | artwork | tagging | ledger | ffmpeg | lyrics", "transfer | files", "tidal | session_store"]
+layers = ["fetch | artwork | tagging | ffmpeg", "transfer | files", "tidal | session_store"]
 exhaustive = true
 
 [[tool.importlinter.contracts]]

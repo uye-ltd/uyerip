@@ -5,7 +5,7 @@
 - Python 3.14+
 - [uv](https://docs.astral.sh/uv/getting-started/installation/)
 - A Tidal account with a subscription
-- Optional: ffmpeg on `PATH` for `--mp3`, `--convert`, and `-m`
+- ffmpeg on `PATH` for downloads
 
 ## Installation
 
@@ -42,7 +42,7 @@ uv run uyerip download https://tidal.com/browse/album/123456
 uv run uyerip download https://tidal.com/browse/album/123456 --mp3
 ```
 
-The [home page](index.md) (the README) lists every command, option, exit code, and troubleshooting hint. `uyerip config path` shows where the session, history database, and logs are stored.
+The [home page](index.md) (the README) lists every command, option, exit code, and troubleshooting hint. `uyerip config path` shows where the session, download journals, and logs are stored.
 
 ### Global flags
 
@@ -111,8 +111,6 @@ See the [architecture guide](architecture.md) for the layers and error handling.
 2. Create the command in `src/uyerip/cli/commands/`: read `AppContext` with `get_app_context(ctx)`, build the arguments, call the runtime with `run_command(app_context, work)`, and render the result with `render_output()`:
 
 ```python
-from typing import Annotated
-
 import typer
 
 from uyerip.cli.context import get_app_context
@@ -121,23 +119,23 @@ from uyerip.runtime import Runtime
 from uyerip.services.ports import CancelToken
 from uyerip.utils.output import render_output
 
-app = typer.Typer(help="Inspect the history.")
+app = typer.Typer(help="Inspect downloads.")
 
 
-@app.command("forget")
-def forget(ctx: typer.Context, track_ids: Annotated[list[str], typer.Argument()]) -> None:
-    """Remove tracks from the history."""
+@app.command("count")
+def count_files(ctx: typer.Context) -> None:
+    """Count audio files with ownership tags."""
     app_context = get_app_context(ctx)
 
     async def work(runtime: Runtime, _cancel: CancelToken) -> int:
-        return await runtime.forget(track_ids)
+        return len(await runtime.history())
 
     count = run_command(app_context, work)
 
     render_output(
-        {"forgotten": count},
+        {"count": count},
         app_context.output_format,
-        text_render=lambda: app_context.console.print(f"Removed {count} tracks."),
+        text_render=lambda: app_context.console.print(f"Found {count} files."),
     )
 ```
 
@@ -159,9 +157,9 @@ Behaviour can be overridden via environment variables or a `.env` file. Sections
 |--------|----------|
 | `UYERIP_TIDAL__*` | Stream quality, session file, client credentials, country |
 | `UYERIP_DOWNLOADS__*` | Download folder, concurrency, rate limit, timeouts, retries |
-| `UYERIP_NAMING__*`, `UYERIP_PLAYLISTS__*`, `UYERIP_ARTIST__*` | File name templates, playlist layout, discography filters |
+| `UYERIP_NAMING__*`, `UYERIP_LAYOUT__*`, `UYERIP_PLAYLISTS__*`, `UYERIP_ARTIST__*` | File name templates, playlist layout, discography filters |
 | `UYERIP_ARTWORK__*`, `UYERIP_METADATA__*` | Cover art, lyrics, credits, ReplayGain, excluded tags |
-| `UYERIP_DATABASE__*`, `UYERIP_CONVERSION__*` | History database, ffmpeg conversion |
+| `UYERIP_CONVERSION__FFMPEG_PATH` | ffmpeg executable |
 | `UYERIP_CONSOLE__*` | Rich console (width, colors, markup, quiet mode) |
 | `UYERIP_LOG__*` | Log levels, console renderer, log directory, file rotation |
 

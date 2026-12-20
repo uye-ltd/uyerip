@@ -72,6 +72,10 @@ class MediaError(ServiceError):
 
 
 class StorageError(ServiceError):
-    """The download history database cannot be opened or is incompatible."""
+    """Local download storage cannot be read, written or recovered."""
 
     exit_code = 8
+
+
+class JournalError(StorageError):
+    """The operational download journal cannot be written."""

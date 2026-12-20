@@ -1,10 +1,14 @@
 import base64
 import io
+import json
 from collections.abc import Callable
+from dataclasses import asdict
+from datetime import date, datetime
 from pathlib import Path
 from typing import Final, cast
 
 import mutagen
+from mutagen import MutagenError
 from mutagen.flac import FLAC, Picture
 from mutagen.id3 import (
     APIC,
@@ -31,7 +35,7 @@ from mutagen.oggvorbis import OggVorbis
 from PIL import Image
 
 from uyerip.services.errors import MediaError
-from uyerip.services.models import Credits, Lyrics, TrackTags
+from uyerip.services.models import AlbumType, Credits, Lyrics, MediaIdentity, Quality, TrackTags
 
 # Canonical tag names accepted in `exclude_tags`; aliases map to them.
 _ALIASES: Final = {
@@ -90,11 +94,19 @@ def collect_fields(tags: TrackTags) -> dict[str, str]:
         **_replaygain_fields(tags),
     }
     excluded = canonical_names(tags.exclude_tags)
-    return {
+    result = {
         name: value.strip()
         for name, value in fields.items()
         if value and value.strip() and name not in excluded
     }
+    if tags.identity is not None:
+        values = asdict(tags.identity)
+        result["uyerip"] = json.dumps(values, default=_identity_json_default)
+    return result
+
+
+def _identity_json_default(value: date | datetime) -> str:
+    return value.isoformat()
 
 
 def _lyrics_text(lyrics: Lyrics | None) -> str | None:
@@ -155,6 +167,7 @@ def _picture(cover: bytes) -> Picture:
 
 
 _VORBIS_KEYS: Final = {
+    "uyerip": "UYERIP",
     "title": "TITLE",
     "artist": "ARTIST",
     "albumartist": "ALBUMARTIST",
@@ -217,6 +230,7 @@ _MP4_TEXT_KEYS: Final = {
     "lyrics": "\xa9lyr",
 }
 _MP4_FREEFORM_KEYS: Final = {
+    "uyerip": "UYERIP",
     "isrc": "ISRC",
     "lyricist": "LYRICIST",
     "producer": "PRODUCER",
@@ -270,7 +284,7 @@ _ID3_TEXT_FRAMES: Final = {
     "copyright": TCOP,
     "date": TDRC,
 }
-_ID3_USER_TEXT: Final = ("producer", "explicit", *_REPLAYGAIN)
+_ID3_USER_TEXT: Final = ("uyerip", "producer", "explicit", *_REPLAYGAIN)
 
 
 def _id3_frames(fields: dict[str, str]) -> list[Frame]:
@@ -344,3 +358,60 @@ class MutagenTagger:
             writer(path, tags, collect_fields(tags))
         except mutagen.MutagenError as error:
             raise MediaError(f"Cannot tag {path.name}: {error}") from error
+
+
+_IDENTITY_STRINGS: Final = ("track_id", "album_id", "source", "role")
+_IDENTITY_OPTIONAL_STRINGS: Final = ("release_date", "isrc", "codec", "profile", "placement")
+_IDENTITY_OPTIONAL_INTS: Final = ("bit_depth", "sample_rate")
+
+
+def read_identity(path: Path) -> MediaIdentity | None:
+    """Read ownership and release metadata from a supported audio file."""
+    if not path.is_file() or path.suffix.lower() not in _WRITERS:
+        return None
+    try:
+        audio = mutagen.File(path)
+        if audio is None or audio.tags is None:
+            return None
+        if isinstance(audio, MP3):
+            frame = audio.tags.get("TXXX:UYERIP")
+            if not isinstance(frame, TXXX):
+                return None
+            raw = str(frame)
+        elif isinstance(audio, MP4):
+            raw = audio.tags[f"{_ITUNES}UYERIP"][0]
+        else:
+            raw = audio.tags["UYERIP"][0]
+        values = json.loads(raw)
+        if not isinstance(values, dict) or not _valid_identity_types(values):
+            return None
+        return MediaIdentity(
+            track_id=values["track_id"],
+            album_id=values["album_id"],
+            release_type=AlbumType(values["release_type"]),
+            release_date=date.fromisoformat(values["release_date"])
+            if values["release_date"]
+            else None,
+            source=values["source"],
+            saved_at=datetime.fromisoformat(values["saved_at"]),
+            quality=Quality(values["quality"]),
+            role=values["role"],
+            numbered=values["numbered"],
+            bit_depth=values.get("bit_depth"),
+            sample_rate=values.get("sample_rate"),
+            isrc=values.get("isrc"),
+            codec=values.get("codec"),
+            profile=values.get("profile"),
+            placement=values.get("placement"),
+        )
+    except OSError, MutagenError, KeyError, IndexError, TypeError, ValueError:
+        return None
+
+
+def _valid_identity_types(values: dict[str, object]) -> bool:
+    return (
+        all(isinstance(values.get(key), str) and values[key] for key in _IDENTITY_STRINGS)
+        and isinstance(values.get("numbered"), bool)
+        and all(isinstance(values.get(key), str | None) for key in _IDENTITY_OPTIONAL_STRINGS)
+        and all(type(values.get(key)) in (int, type(None)) for key in _IDENTITY_OPTIONAL_INTS)
+    )

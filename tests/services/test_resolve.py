@@ -61,11 +61,10 @@ async def test_album_jobs_with_credits(catalog: FakeCatalog) -> None:
 
     [item] = await resolve(catalog, ItemRef(ItemKind.ALBUM, "10"))
 
-    assert (item.ref, item.title, item.failed, item.playlist_file) == (
+    assert (item.ref, item.title, item.failed) == (
         ItemRef(ItemKind.ALBUM, "10"),
         "Artist - Album",
         (),
-        None,
     )
     assert paths([item]) == [ALBUM_DIR / "01. Artist - Song 1", ALBUM_DIR / "02. Artist - Song 2"]
     first = item.jobs[0]
@@ -193,9 +192,6 @@ async def test_playlist_folder_layout(catalog: FakeCatalog) -> None:
     assert [(o.ref.id, o.reason) for o in item.failed] == [("71", "Album 70 not found")]
     assert item.jobs[0].playlist is not None
     assert item.jobs[0].playlist.playlist.tracks_count == 4
-    assert item.playlist_file is not None
-    assert item.playlist_file.path == folder / "Road.m3u8"
-    assert [job.track.id for job in item.playlist_file.entries] == ["2", "61", "1"]
     assert catalog.calls["get_album:10"] == 1
 
 
@@ -204,7 +200,6 @@ async def test_playlist_library_layout_reuses_album_jobs(catalog: FakeCatalog) -
     options = DownloadOptions(
         output_dir=ROOT,
         playlist_layout=PlaylistLayout.LIBRARY,
-        write_m3u8=True,
     )
 
     album, playlist = await resolve(
@@ -215,26 +210,18 @@ async def test_playlist_library_layout_reuses_album_jobs(catalog: FakeCatalog) -
     )
 
     assert [job.track.id for job in playlist.jobs] == ["61"]
-    assert playlist.playlist_file is not None
-    assert playlist.playlist_file.path == ROOT / "Road.m3u8"
-    assert [job.stem for job in playlist.playlist_file.entries] == [
-        "02. Artist - Song 2",
-        "01. Artist - Song 61",
-        "01. Artist - Song 1",
-    ]
     assert len(album.jobs) == 2
 
 
-async def test_mix_without_m3u8(catalog: FakeCatalog) -> None:
+async def test_mix_places_tracks_in_folder(catalog: FakeCatalog) -> None:
     catalog.mixes["abc"] = (Mix("abc", "Daily"), [catalog.tracks["1"]])
 
     [item] = await resolve(
         catalog,
         ItemRef(ItemKind.MIX, "abc"),
-        options=DownloadOptions(output_dir=ROOT, write_m3u8=False),
     )
 
-    assert (item.ref, item.playlist_file) == (ItemRef(ItemKind.MIX, "abc"), None)
+    assert item.ref == ItemRef(ItemKind.MIX, "abc")
     assert paths([item]) == [ROOT / "Daily" / "01. Artist - Song 1"]
 
 

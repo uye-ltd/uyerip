@@ -1,4 +1,6 @@
+import asyncio
 import json
+import os
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -9,9 +11,17 @@ import pytest
 
 from uyerip.config import Settings
 from uyerip.runtime import EventCancelToken, OptionOverrides, Runtime, build_runtime
-from uyerip.services.errors import AuthRequiredError, InvalidInputError
+from uyerip.services.errors import AuthRequiredError, InvalidInputError, JournalError
 from uyerip.services.jobs import ProgressEvent
-from uyerip.services.models import ItemKind, ItemRef, OutcomeStatus, Quality, TidalSession
+from uyerip.services.models import (
+    AlbumType,
+    ItemKind,
+    ItemRef,
+    MediaIdentity,
+    OutcomeStatus,
+    Quality,
+    TidalSession,
+)
 
 FIXTURES = Path(__file__).resolve().parents[1] / "fixtures" / "tidal"
 NOW = datetime(2026, 12, 18, 12, 0, tzinfo=UTC)
@@ -39,6 +49,11 @@ class Events:
         self.events.append(event)
 
 
+@pytest.fixture(autouse=True)
+def require_no_ffmpeg_binary(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr("uyerip.runtime.runtime.FfmpegTranscoder.available", lambda self: True)
+
+
 def fixture(name: str) -> dict[str, Any]:
     data: dict[str, Any] = json.loads((FIXTURES / f"{name}.json").read_text(encoding="utf-8"))
     return data
@@ -47,7 +62,7 @@ def fixture(name: str) -> dict[str, Any]:
 def settings_in(tmp_path: Path, **sections: dict[str, Any]) -> Settings:
     defaults: dict[str, dict[str, Any]] = {
         "tidal": {"session_file": tmp_path / "session.json"},
-        "database": {"path": tmp_path / "history.db"},
+        "log": {"dir": tmp_path / "logs"},
         "downloads": {"folder": tmp_path / "music", "max_retries": 0},
     }
     merged = {name: defaults.get(name, {}) | sections.get(name, {}) for name in defaults | sections}
@@ -155,67 +170,168 @@ async def test_execute_without_session_raises(tmp_path: Path) -> None:
             await runtime.execute(request, Events(), EventCancelToken())
 
 
-async def test_execute_records_a_failure_and_history_commands_see_it(tmp_path: Path) -> None:
-    sink = Events()
-    async with runtime_with(settings_in(tmp_path), not_found) as runtime:
-        runtime.store.save(SESSION)
-        ref = ItemRef(ItemKind.TRACK, "42")
-        request = runtime.new_request([ref], runtime.options())
+async def test_execute_records_request_before_network_and_redacts_messages(tmp_path: Path) -> None:
+    journal = tmp_path / "logs" / "downloads" / "request.jsonl"
 
+    def handler(request: httpx.Request) -> httpx.Response:
+        header = json.loads(journal.read_text().splitlines()[0])
+        assert header["request"]["refs"] == ["track:42"]
+        return httpx.Response(404, json={"status": 404, "userMessage": "private-signed-url"})
+
+    sink = Events()
+    async with runtime_with(settings_in(tmp_path), handler) as runtime:
+        runtime.store.save(SESSION)
+        request = runtime.request_from_dict(
+            {"schema_version": 1, "request_id": "request", "refs": ["track:42"]}
+        )
         report = await runtime.execute(request, sink, EventCancelToken())
 
         assert [outcome.status for outcome in report.outcomes] == [OutcomeStatus.FAILED]
         assert sink.events
-        assert [failure.ref for failure in await runtime.failures()] == [ref]
         assert await runtime.history() == []
 
-        assert await runtime.clear_failures([ref]) == 1
-        assert await runtime.failures() == []
-        assert await runtime.forget(["42"]) == 0
+    contents = journal.read_text()
+    assert "private-signed-url" not in contents
+    assert [json.loads(line)["type"] for line in contents.splitlines()] == [
+        "request",
+        "track_finished",
+        "run_finished",
+    ]
 
 
-async def test_execute_without_db_leaves_the_database_alone(tmp_path: Path) -> None:
+async def test_dry_run_never_creates_a_journal(tmp_path: Path) -> None:
     settings = settings_in(tmp_path)
     async with runtime_with(settings, not_found) as runtime:
         runtime.store.save(SESSION)
-        options = runtime.options(OptionOverrides(use_db=False))
+        options = runtime.options(OptionOverrides(dry_run=True))
         request = runtime.new_request([ItemRef(ItemKind.TRACK, "42")], options)
 
         report = await runtime.execute(request, Events(), EventCancelToken())
 
     assert report.failed == 1
-    assert not settings.database.resolved_path.exists()
+    assert not settings.log.resolved_dir.exists()
 
 
-async def test_retry_failed_downloads_the_recorded_references_again(tmp_path: Path) -> None:
-    async with runtime_with(settings_in(tmp_path), not_found) as runtime:
+async def test_retry_uses_retained_request_after_an_interrupted_record(tmp_path: Path) -> None:
+    settings = settings_in(tmp_path, tidal={"quality": "HIGH"})
+    async with runtime_with(settings, not_found) as runtime:
         runtime.store.save(SESSION)
-        ref = ItemRef(ItemKind.TRACK, "42")
-        first = runtime.new_request([ref])
+        first = runtime.new_request([ItemRef(ItemKind.TRACK, "42")])
         await runtime.execute(first, Events(), EventCancelToken())
 
-        report = await runtime.retry_failed(
-            runtime.options(), Events(), EventCancelToken(), "retry-1"
+    path = settings.log.resolved_dir / "downloads" / f"{first.request_id}.jsonl"
+    with path.open("ab") as file:
+        file.write(b'{"type": "track_finished", "partial": "\xf0')
+
+    updated = settings_in(tmp_path)
+    async with runtime_with(updated, refuse) as runtime:
+        retry = await runtime.retry_request(
+            first.request_id, output_dir=tmp_path / "other", force=True, dry_run=True
         )
 
-        assert report.request_id == "retry-1"
-        assert [outcome.ref for outcome in report.outcomes] == [ref]
-        assert [failure.attempts for failure in await runtime.failures()] == [2]
-
-        await runtime.clear_failures()
-        empty = await runtime.retry_failed(runtime.options(), Events(), EventCancelToken())
-
-        assert empty.request_id != "retry-1"
-        assert empty.outcomes == ()
+    assert retry.request_id != first.request_id
+    assert retry.refs == first.refs
+    assert retry.options.quality is Quality.HIGH
+    assert retry.options.output_dir == tmp_path / "other"
+    assert retry.options.force
+    assert retry.options.dry_run
 
 
-async def test_disabled_database_gives_empty_history(tmp_path: Path) -> None:
-    settings = settings_in(tmp_path, database={"enabled": False, "path": tmp_path / "x.db"})
+async def test_expired_journal_is_removed_when_starting_an_attempt(tmp_path: Path) -> None:
+    settings = settings_in(tmp_path, log={"download_retention_days": 1})
+    expired = settings.log.resolved_dir / "downloads" / "old.jsonl"
+    expired.parent.mkdir(parents=True)
+    expired.write_text("{}\n")
+    oldest = (NOW - timedelta(days=2)).timestamp()
+    os.utime(expired, (oldest, oldest))
+
+    async with runtime_with(settings, not_found) as runtime:
+        with pytest.raises(InvalidInputError, match="No retained"):
+            await runtime.retry_request("old")
+        with pytest.raises(InvalidInputError, match="Invalid download request ID"):
+            await runtime.retry_request("../old")
+
+        runtime.store.save(SESSION)
+        request = runtime.new_request([ItemRef(ItemKind.TRACK, "42")])
+        await runtime.execute(request, Events(), EventCancelToken())
+
+    assert not expired.exists()
+
+
+async def test_journal_start_failure_prevents_network_work(tmp_path: Path) -> None:
+    settings = settings_in(tmp_path)
+    settings.log.resolved_dir.write_text("not a directory")
     async with runtime_with(settings, refuse) as runtime:
-        assert await runtime.history(5) == []
-        assert await runtime.failures() == []
-        assert await runtime.clear_failures() == 0
-    assert not (tmp_path / "x.db").exists()
+        request = runtime.new_request([ItemRef(ItemKind.TRACK, "42")])
+        with pytest.raises(JournalError, match="Cannot access download journal"):
+            await runtime.execute(request, Events(), EventCancelToken())
+
+
+async def test_history_returns_one_entry_per_tagged_file_in_selected_root(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = tmp_path / "custom"
+    root.mkdir()
+    original = root / "song.flac"
+    derived = root / "song.mp3"
+    for path in (original, derived, root / "untagged.flac"):
+        path.touch()
+    identities = {
+        original: MediaIdentity(
+            "1", "2", AlbumType.ALBUM, None, "album:2", NOW, Quality.LOSSLESS, "flac", numbered=True
+        ),
+        derived: MediaIdentity(
+            "1", "2", AlbumType.ALBUM, None, "album:2", NOW, Quality.LOSSLESS, "mp3", numbered=True
+        ),
+    }
+    monkeypatch.setattr("uyerip.runtime.runtime.read_identity", identities.get)
+
+    async with runtime_with(settings_in(tmp_path), refuse) as runtime:
+        assert await runtime.history() == []
+        entries = await runtime.history(output_dir=root)
+        limited = await runtime.history(1, output_dir=root)
+
+    assert {entry.path: entry.identity for entry in entries} == identities
+    assert limited == entries[:1]
+
+
+async def test_journal_append_failure_cancels_pending_network_work(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fsync = os.fsync
+    calls = 0
+    cancelled = asyncio.Event()
+
+    def fail_append(descriptor: int) -> None:
+        nonlocal calls
+        calls += 1
+        if calls > 1:
+            raise OSError("Disk full")
+        fsync(descriptor)
+
+    async def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path.endswith("/42"):
+            return not_found(request)
+        try:
+            await asyncio.Future[None]()
+        finally:
+            cancelled.set()
+        raise AssertionError("The second lookup should be cancelled")
+
+    async with (
+        httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client,
+        build_runtime(settings_in(tmp_path), client=client, clock=FixedClock()) as runtime,
+    ):
+        runtime.store.save(SESSION)
+        monkeypatch.setattr("uyerip.runtime.journal.os.fsync", fail_append)
+        request = runtime.new_request(
+            [ItemRef(ItemKind.TRACK, "42"), ItemRef(ItemKind.TRACK, "43")]
+        )
+        with pytest.raises(JournalError, match="Cannot write download journal"):
+            await runtime.execute(request, Events(), EventCancelToken())
+
+        assert cancelled.is_set()
+        assert (await runtime.retry_request(request.request_id)).refs == request.refs
 
 
 async def test_request_from_dict_fills_options_from_settings(tmp_path: Path) -> None:
@@ -275,3 +391,29 @@ async def test_injected_client_is_not_closed(tmp_path: Path) -> None:
 
     assert not client.is_closed
     await client.aclose()
+
+
+async def test_repeated_request_id_retains_each_attempt_and_retries_latest(tmp_path: Path) -> None:
+    settings = settings_in(tmp_path)
+    async with runtime_with(settings, not_found) as runtime:
+        runtime.store.save(SESSION)
+        for ref in ("album:1", "album:2"):
+            request = runtime.request_from_dict(
+                {
+                    "schema_version": 1,
+                    "request_id": "request",
+                    "refs": [ref],
+                    "options": {"force": True},
+                }
+            )
+            await runtime.execute(request, Events(), EventCancelToken())
+
+        journals = sorted((settings.log.resolved_dir / "downloads").glob("request*.jsonl"))
+        assert len(journals) == 2
+
+        # A concurrent writer may have created a file before finishing its first record.
+        (journals[0].parent / "request.incomplete.jsonl").write_text('{"type": "request"')
+        retry = await runtime.retry_request("request")
+
+    assert retry.refs == (ItemRef(ItemKind.ALBUM, "2"),)
+    assert retry.options.force is False

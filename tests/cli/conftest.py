@@ -1,4 +1,4 @@
-from collections.abc import Awaitable, Callable, Collection, Sequence
+from collections.abc import Awaitable, Callable, Sequence
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -6,12 +6,11 @@ import pytest
 
 from uyerip.config import ConsoleSettings, Settings
 from uyerip.runtime import Runtime
+from uyerip.runtime.runtime import HistoryEntry
 from uyerip.services.auth import AuthStatus
 from uyerip.services.jobs import DownloadOptions, DownloadRequest
 from uyerip.services.models import (
     DeviceLogin,
-    DownloadRecord,
-    FailureRecord,
     ItemKind,
     ItemRef,
     OutcomeStatus,
@@ -76,11 +75,9 @@ class FakeRuntime(Runtime):
         super().__init__(Settings())
         self.report = make_report(outcome())
         self.hits: Sequence[SearchHit] = ()
-        self.history_records: Sequence[DownloadRecord] = ()
-        self.failure_records: Sequence[FailureRecord] = ()
+        self.history_records: Sequence[HistoryEntry] = ()
         self.status = AuthStatus(logged_in=False)
         self.logged_out = True
-        self.count = 0
         self.error: Exception | None = None
         self.on_execute: Callable[[CancelToken], Awaitable[None]] | None = None
         self.calls: list[tuple[str, object]] = []
@@ -91,15 +88,16 @@ class FakeRuntime(Runtime):
         self.calls.append(("execute", request))
         return await self._finish(sink, cancel)
 
-    async def retry_failed(
+    async def retry_request(
         self,
-        options: DownloadOptions,
-        sink: ProgressSink,
-        cancel: CancelToken,
-        request_id: str | None = None,
-    ) -> RunReport:
-        self.calls.append(("retry_failed", options))
-        return await self._finish(sink, cancel)
+        request_id: str,
+        *,
+        output_dir: Path | None = None,
+        force: bool = False,
+        dry_run: bool = False,
+    ) -> DownloadRequest:
+        self.calls.append(("retry", (request_id, output_dir, force, dry_run)))
+        return self.new_request([ItemRef(ItemKind.TRACK, "1")])
 
     async def _finish(self, sink: ProgressSink, cancel: CancelToken) -> RunReport:
         if self.error is not None:
@@ -114,20 +112,11 @@ class FakeRuntime(Runtime):
             raise self.error
         return self.hits
 
-    async def history(self, limit: int | None = None) -> Sequence[DownloadRecord]:
-        self.calls.append(("history", limit))
+    async def history(
+        self, limit: int | None = None, *, output_dir: Path | None = None
+    ) -> Sequence[HistoryEntry]:
+        self.calls.append(("history", (limit, output_dir)))
         return self.history_records
-
-    async def forget(self, track_ids: Collection[str]) -> int:
-        self.calls.append(("forget", list(track_ids)))
-        return self.count
-
-    async def failures(self) -> Sequence[FailureRecord]:
-        return self.failure_records
-
-    async def clear_failures(self, refs: Collection[ItemRef] | None = None) -> int:
-        self.calls.append(("clear_failures", None if refs is None else list(refs)))
-        return self.count
 
     async def start_login(self) -> DeviceLogin:
         if self.error is not None:

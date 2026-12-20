@@ -24,7 +24,6 @@ from uyerip.services.naming import (
     NamingOptions,
     TrackPlacement,
     album_fields,
-    m3u8_path,
     render,
     resolve_collision,
     sanitize_component,
@@ -67,6 +66,8 @@ def test_field_sets_match_config() -> None:
     assert naming.ALBUM_FIELDS == config.ALBUM_FIELDS
     assert naming.TRACK_FIELDS == config.TRACK_FIELDS
     assert naming.PLAYLIST_FIELDS == config.PLAYLIST_FIELDS
+    assert naming.LAYOUT_FIELDS == config.LAYOUT_FIELDS
+    assert naming.LAYOUT_CONDITIONS == config.LAYOUT_CONDITIONS
 
 
 def test_options_defaults_match_config() -> None:
@@ -252,15 +253,6 @@ def test_track_stem_leaves_room_for_extension() -> None:
     assert len(stem.encode()) <= 64 - naming.STEM_RESERVE_BYTES
 
 
-def test_m3u8_path_per_layout() -> None:
-    options = NamingOptions()
-
-    assert m3u8_path(ROOT, PLAYLIST, options, PlaylistLayout.FOLDER) == (
-        ROOT / "Road_ Trip" / "Road_ Trip.m3u8"
-    )
-    assert m3u8_path(ROOT, PLAYLIST, options, PlaylistLayout.LIBRARY) == ROOT / "Road_ Trip.m3u8"
-
-
 def test_stem_reserve_covers_part_extension_and_collision() -> None:
     options = NamingOptions(track_file="{title}", max_name_bytes=255)
     long_track = replace(TRACK, title="x" * 400)
@@ -280,3 +272,63 @@ def test_extra_reserve_shortens_stem() -> None:
     _, reserved = track_location(ROOT, placement, options, extra_reserve=9)
 
     assert len(plain.encode()) - len(reserved.encode()) == 9
+
+
+@pytest.mark.parametrize(
+    ("source", "expected"),
+    [
+        ("album", "The Beatles/1969 - Abbey Road (Remastered)/Disc 2/01. Come Together"),
+        ("track", "The Beatles - Come Together"),
+        ("favorites:tracks", "The Beatles - Come Together"),
+    ],
+)
+def test_builtin_layout(source: str, expected: str) -> None:
+    path, numbered = naming.layout_path(
+        ROOT,
+        TrackPlacement(TRACK, ALBUM),
+        NamingOptions(),
+        naming.LayoutOptions(),
+        source=source,
+        extension="flac",
+    )
+
+    assert path == ROOT / expected
+    assert not numbered
+
+
+def test_codec_rule_precedes_extension_rule() -> None:
+    layout = naming.LayoutOptions(
+        track="Fallback/{title}",
+        rules=(
+            naming.LayoutRule("{codec}/{title}", (("codec", "ALAC"),)),
+            naming.LayoutRule("M4A/{title}", (("ext", "m4a"),)),
+        ),
+    )
+    path, numbered = naming.layout_path(
+        ROOT,
+        TrackPlacement(TRACK, ALBUM),
+        NamingOptions(),
+        layout,
+        source="album",
+        extension="m4a",
+        codec="alac",
+    )
+
+    assert path == ROOT / "ALAC" / TRACK.title
+    assert not numbered
+
+
+def test_builtin_single_layout_is_numbered() -> None:
+    placement = TrackPlacement(TRACK, replace(ALBUM, type=AlbumType.SINGLE))
+    path, numbered = naming.layout_path(
+        ROOT,
+        placement,
+        NamingOptions(),
+        naming.LayoutOptions(),
+        source="album",
+        extension="flac",
+        sequence=3,
+    )
+
+    assert path == ROOT / "The Beatles" / "Singles" / "03. Come Together"
+    assert numbered

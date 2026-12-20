@@ -6,8 +6,6 @@ from pydantic import SecretStr, ValidationError
 
 from uyerip.config import (
     ArtworkSettings,
-    ConversionSettings,
-    DatabaseSettings,
     DownloadSettings,
     LogSettings,
     NamingSettings,
@@ -100,19 +98,13 @@ def test_new_section_defaults() -> None:
     assert settings.artist.dedupe_titles is True
     assert settings.artwork.embed_px == 1280
     assert settings.metadata.exclude_tags == []
-    assert settings.database.enabled is True
-    assert settings.conversion.enabled is False
-    assert settings.conversion.codec == "MP3"
-    assert settings.conversion.bit_depth is None
 
 
 def test_resolved_paths(tmp_path: Path) -> None:
     assert TidalSettings().resolved_session_file.name == "tidal-session.json"
-    assert DatabaseSettings().resolved_path.name == "uyerip.db"
     assert TidalSettings(session_file=tmp_path / "s.json").resolved_session_file == (
         tmp_path / "s.json"
     )
-    assert DatabaseSettings(path=tmp_path / "x.db").resolved_path == tmp_path / "x.db"
 
 
 def test_credentials_are_masked() -> None:
@@ -187,22 +179,6 @@ def test_bad_name_bytes(kwargs: dict[str, int]) -> None:
         NamingSettings.model_validate(kwargs)
 
 
-@pytest.mark.parametrize(
-    "kwargs",
-    [
-        {"lossy_bitrate": 31},
-        {"lossy_bitrate": 513},
-        {"sample_rate": 7999},
-        {"bit_depth": 32},
-        {"codec": "WAV"},
-        {"mode": "move"},
-    ],
-)
-def test_bad_conversion(kwargs: dict[str, object]) -> None:
-    with pytest.raises(ValidationError):
-        ConversionSettings.model_validate(kwargs)
-
-
 def test_bad_downloads() -> None:
     with pytest.raises(ValidationError):
         DownloadSettings(max_concurrent=0)
@@ -229,7 +205,7 @@ def test_missing_toml_is_harmless() -> None:
 def test_toml_values_are_loaded(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     config = tmp_path / "config.toml"
     config.write_text(
-        '[tidal]\nquality = "HIGH"\n\n[conversion]\nenabled = true\nbit_depth = 24\n'
+        '[tidal]\nquality = "HIGH"\n\n[conversion]\nffmpeg_path = "/usr/local/bin/ffmpeg"\n'
         '\n[metadata]\nexclude_tags = ["x"]\n'
     )
     monkeypatch.setenv("UYERIP_CONFIG_FILE", str(config))
@@ -237,8 +213,7 @@ def test_toml_values_are_loaded(monkeypatch: pytest.MonkeyPatch, tmp_path: Path)
     settings = load_settings()
 
     assert settings.tidal.quality == "HIGH"
-    assert settings.conversion.enabled is True
-    assert settings.conversion.bit_depth == 24
+    assert settings.conversion.ffmpeg_path == "/usr/local/bin/ffmpeg"
     assert settings.metadata.exclude_tags == ["x"]
 
 
@@ -262,11 +237,18 @@ def test_paths_expand_the_home_directory() -> None:
 
     assert DownloadSettings(folder=Path("~/x")).folder == home / "x"
     assert TidalSettings(session_file=Path("~/x")).session_file == home / "x"
-    assert DatabaseSettings(path=Path("~/x")).path == home / "x"
     assert LogSettings(dir=Path("~/x")).dir == home / "x"
 
 
-def test_copy_suffix_is_limited_in_bytes() -> None:
-    assert ConversionSettings(copy_suffix="é" * 16).copy_suffix == "é" * 16
+@pytest.mark.parametrize(
+    "template", ["../{title}", "/{title}", "{unknown}", "{sequence:02d}{title}"]
+)
+def test_layout_rejects_bad_templates(template: str) -> None:
     with pytest.raises(ValidationError):
-        ConversionSettings(copy_suffix="é" * 17)
+        Settings.model_validate({"layout": {"track": template}})
+
+
+@pytest.mark.parametrize("when", [{"bad_key": "test"}, {"multi_disc": "true"}, {"ext": True}])
+def test_layout_rejects_bad_conditions(when: dict[str, str | bool]) -> None:
+    with pytest.raises(ValidationError):
+        Settings.model_validate({"layout": {"rules": [{"track": "{title}", "when": when}]}})

@@ -3,8 +3,6 @@ from pathlib import Path
 import pytest
 
 from uyerip.adapters.files import atomic_write_bytes, remove_file
-from uyerip.adapters.lyrics import write_lrc
-from uyerip.services.models import Lyrics
 
 
 def test_atomic_write_creates_parents_and_replaces(tmp_path: Path) -> None:
@@ -43,18 +41,3 @@ def test_remove_file_ignores_missing(tmp_path: Path) -> None:
     remove_file(present)
 
     assert not present.exists()
-
-
-def test_write_lrc(tmp_path: Path) -> None:
-    path = tmp_path / "song.lrc"
-
-    assert write_lrc(path, Lyrics(plain="plain", synced="[00:01.00] hi\n\n"))
-    assert path.read_text(encoding="utf-8") == "[00:01.00] hi\n"
-
-
-@pytest.mark.parametrize("lyrics", [None, Lyrics(plain="only plain"), Lyrics(synced="  \n")])
-def test_write_lrc_without_synced_lyrics(tmp_path: Path, lyrics: Lyrics | None) -> None:
-    path = tmp_path / "song.lrc"
-
-    assert not write_lrc(path, lyrics)
-    assert not path.exists()

@@ -1,6 +1,7 @@
 import io
 from collections.abc import Callable
 from dataclasses import replace
+from datetime import UTC, date, datetime
 from pathlib import Path
 
 import mutagen
@@ -12,9 +13,9 @@ from mutagen.oggopus import OggOpus
 from mutagen.oggvorbis import OggVorbis
 from PIL import Image
 
-from uyerip.adapters.tagging import MutagenTagger, canonical_names, collect_fields
+from uyerip.adapters.tagging import MutagenTagger, canonical_names, collect_fields, read_identity
 from uyerip.services.errors import MediaError
-from uyerip.services.models import Credits, Lyrics, TrackTags
+from uyerip.services.models import AlbumType, Credits, Lyrics, MediaIdentity, Quality, TrackTags
 
 type MakeTags = Callable[..., TrackTags]
 type AudioCopy = Callable[[str], Path]
@@ -259,3 +260,48 @@ def test_m4a_without_an_ilst_atom_gets_tags(
     MutagenTagger().write(path, make_tags())
 
     assert MP4(path)["\xa9nam"] == ["Song (Live)"]
+
+
+@pytest.mark.parametrize("extension", ["flac", "m4a", "mp3", "opus", "ogg"])
+def test_identity_roundtrip(extension: str, audio_copy: AudioCopy, make_tags: MakeTags) -> None:
+    path = audio_copy(f"track.{extension}")
+    identity = MediaIdentity(
+        track_id="10",
+        album_id="20",
+        release_type=AlbumType.ALBUM,
+        release_date=date(2025, 1, 1),
+        source="tidal",
+        saved_at=datetime(2026, 1, 1, tzinfo=UTC),
+        quality=Quality.LOSSLESS,
+        role="album",
+        numbered=True,
+        bit_depth=16,
+        sample_rate=44100,
+        isrc="USABC2000001",
+        codec="flac",
+        profile="original",
+        placement="album/track.flac",
+    )
+
+    assert read_identity(path) is None
+    MutagenTagger().write(path, replace(make_tags(), identity=identity))
+
+    assert read_identity(path) == identity
+
+
+def test_read_identity_ignores_missing_or_unreadable_audio(tmp_path: Path) -> None:
+    path = tmp_path / "track.flac"
+
+    assert read_identity(path) is None
+    path.write_bytes(b"not audio")
+    assert read_identity(path) is None
+
+
+@pytest.mark.parametrize("value", ["[]", '{"track_id": "10", "numbered": "false"}'])
+def test_read_identity_ignores_invalid_metadata(value: str, audio_copy: AudioCopy) -> None:
+    path = audio_copy("track.flac")
+    audio = FLAC(path)
+    audio["UYERIP"] = value
+    audio.save()
+
+    assert read_identity(path) is None

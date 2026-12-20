@@ -6,6 +6,7 @@ import typer
 from uyerip.cli.context import get_app_context
 from uyerip.config import Settings
 from uyerip.config.settings import config_file_path
+from uyerip.runtime.journal import journal_dir
 from uyerip.utils.output import render_output
 
 app = typer.Typer(help="Show the effective configuration and file locations.")
@@ -26,7 +27,7 @@ def show(ctx: typer.Context) -> None:
 
 @app.command("path")
 def path(ctx: typer.Context) -> None:
-    """Show where settings, the session, the history, and logs live."""
+    """Show where settings, the session, and logs live."""
     app_context = get_app_context(ctx)
     locations = locate(app_context.settings)
 
@@ -57,7 +58,7 @@ def locate(settings: Settings) -> dict[str, str]:
         "config_file": str(config_file_path()),
         "env_file": str(Path.cwd() / ".env"),
         "session_file": str(settings.tidal.resolved_session_file),
-        "database": str(settings.database.resolved_path),
+        "download_logs": str(journal_dir(settings.log)),
         "log_dir": str(settings.log.resolved_dir),
         "log_file": str(settings.log.resolved_dir / settings.log.file_name),
     }

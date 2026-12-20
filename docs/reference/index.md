@@ -10,8 +10,8 @@ The pages below are generated from public objects in `src/uyerip/`.
 | `uyerip.cli.commands.download` | Download references with options, progress, and a report |
 | `uyerip.cli.commands.search` | Search the catalog; table, JSON, or `kind:id` lines |
 | `uyerip.cli.commands.auth` | Log in, import a desktop session, show status, log out |
-| `uyerip.cli.commands.history` | List and edit the download history |
-| `uyerip.cli.commands.failed` | List, retry, and clear failed downloads |
+| `uyerip.cli.commands.history` | List downloaded audio files by their ownership tags |
+| `uyerip.cli.commands.retry` | Replay a retained download request |
 | `uyerip.cli.commands.config` | Show effective settings and file locations |
 | `uyerip.cli.commands.completion` | Install or print shell completion |
 | `uyerip.cli.execution` | Run command work in an event loop with Ctrl-C handling |
@@ -20,6 +20,7 @@ The pages below are generated from public objects in `src/uyerip/`.
 | `uyerip.cli.reporting` | Draw progress bars and render run reports |
 | `uyerip.runtime.runtime` | Build adapters from settings and run use cases |
 | `uyerip.runtime.options` | Build download options from settings and apply overrides |
+| `uyerip.runtime.journal` | Record and reload retained download requests |
 | `uyerip.runtime.control` | Provide the system clock and an event-backed cancel token |
 | `uyerip.cli.context` | Share settings, console, and output format with commands |
 | `uyerip.cli.errors` | Report service errors and set exit codes |
@@ -30,11 +31,10 @@ The pages below are generated from public objects in `src/uyerip/`.
 | `uyerip.services.jobs` | Define download options, requests, and progress events |
 | `uyerip.services.ports` | Define the interfaces adapters and interfaces implement |
 | `uyerip.services.concurrency` | Race work against a cancel token and share per-key tasks |
-| `uyerip.services.resolve` | Turn references into track jobs and playlist files |
+| `uyerip.services.resolve` | Turn references into track jobs |
 | `uyerip.services.download` | Download a request: fallback, tagging, conversion, report |
-| `uyerip.services.failed` | Retry failed references and clear those that succeed |
 | `uyerip.services.search` | Search the catalog with input validation |
-| `uyerip.services.history` | List and edit download history and failures |
+| `uyerip.services.library` | Read library ownership and plan numbered paths |
 | `uyerip.services.auth` | Log in, import a desktop session, show status, log out |
 | `uyerip.services.worker` | Serve download requests from a job source |
 | `uyerip.adapters.session_store` | Store the Tidal session in a private JSON file with a lock |
@@ -43,8 +43,6 @@ The pages below are generated from public objects in `src/uyerip/`.
 | `uyerip.adapters.fetch` | Download and decrypt audio streams to a `.part` file |
 | `uyerip.adapters.artwork` | Download, resize, and save cover art |
 | `uyerip.adapters.tagging` | Write tags and covers into FLAC, MP4, MP3, and Ogg files |
-| `uyerip.adapters.lyrics` | Write `.lrc` sidecars |
-| `uyerip.adapters.ledger` | Store download history and failures in SQLite |
 | `uyerip.adapters.ffmpeg` | Convert audio files with ffmpeg and verify the output |
 | `uyerip.adapters.tidal.http` | Send Tidal API requests with retries, rate limiting, and token refresh |
 | `uyerip.adapters.tidal.limiter` | Limit the request rate with a token bucket |

@@ -7,15 +7,12 @@ from uyerip.cli.context import get_app_context
 from uyerip.cli.execution import run_command
 from uyerip.cli.input import collect_refs
 from uyerip.cli.options import (
-    ConvertOption,
     DryRunOption,
     FlacOutputOption,
-    KeepOriginalOption,
-    Mp3Option,
+    ForceOption,
     Mp3OutputOption,
     OutputDirOption,
     QualityOption,
-    conversion_mode,
 )
 from uyerip.cli.reporting import render_run, run_with_progress
 from uyerip.runtime import OptionOverrides, Runtime, resolve_options
@@ -41,12 +38,7 @@ def download(  # noqa: PLR0913 - one parameter per command-line option
     ] = ItemKind.TRACK,
     quality: QualityOption = None,
     output_dir: OutputDirOption = None,
-    force: Annotated[
-        bool, typer.Option("--force", help="Download tracks that the history already lists.")
-    ] = False,
-    no_db: Annotated[
-        bool, typer.Option("--no-db", help="Neither read nor write the history database.")
-    ] = False,
+    force: ForceOption = False,
     playlist_layout: Annotated[
         PlaylistLayout | None,
         typer.Option(
@@ -69,9 +61,6 @@ def download(  # noqa: PLR0913 - one parameter per command-line option
             help="Number playlist tracks by position (folder layout).",
         ),
     ] = None,
-    convert: ConvertOption = None,
-    keep_original: KeepOriginalOption = None,
-    mp3_320: Mp3Option = False,
     flac: FlacOutputOption = False,
     mp3: Mp3OutputOption = None,
     dry_run: DryRunOption = False,
@@ -85,13 +74,9 @@ def download(  # noqa: PLR0913 - one parameter per command-line option
             quality=quality,
             output_dir=None if output_dir is None else output_dir.expanduser(),
             force=True if force else None,
-            use_db=False if no_db else None,
             playlist_layout=playlist_layout,
             album_as_playlist=playlist_as_album,
             renumber=renumber,
-            convert=convert,
-            conversion_mode=conversion_mode(keep_original),
-            mp3_preset=mp3_320,
             flac=flac,
             mp3=mp3,
             dry_run=True if dry_run else None,

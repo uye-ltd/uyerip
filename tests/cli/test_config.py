@@ -13,7 +13,6 @@ runner = CliRunner()
 def secret_settings(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     monkeypatch.setenv("UYERIP_TIDAL__CLIENT_SECRET", "hunter2")
     monkeypatch.setenv("UYERIP_TIDAL__SESSION_FILE", str(tmp_path / "session.json"))
-    monkeypatch.setenv("UYERIP_DATABASE__PATH", str(tmp_path / "history.db"))
     monkeypatch.setenv("UYERIP_LOG__DIR", str(tmp_path / "logs"))
 
 
@@ -41,7 +40,7 @@ def test_config_path_text(tmp_path: Path) -> None:
 
     assert result.exit_code == 0
     assert f"session_file: {tmp_path / 'session.json'}" in result.stdout
-    assert f"database: {tmp_path / 'history.db'}" in result.stdout
+    assert f"download_logs: {tmp_path / 'logs' / 'downloads'}" in result.stdout
     assert f"log_file: {tmp_path / 'logs' / 'uyerip.log'}" in result.stdout
     assert f"env_file: {tmp_path / '.env'}" in result.stdout
     assert f"config_file: {tmp_path / 'missing-config.toml'}" in result.stdout
@@ -55,7 +54,7 @@ def test_config_path_json(tmp_path: Path) -> None:
         "config_file",
         "env_file",
         "session_file",
-        "database",
+        "download_logs",
         "log_dir",
         "log_file",
     }

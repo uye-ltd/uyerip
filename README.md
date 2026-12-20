@@ -1,15 +1,15 @@
 # uyerip
 
-Command-line downloader for Tidal. It resolves tracks, albums, playlists, mixes, artists, and favorites, downloads them in the best quality your account allows, tags them (cover, credits, lyrics, ReplayGain), keeps a history so repeated runs skip finished tracks, and can convert files with ffmpeg.
+Command-line downloader for Tidal. It resolves tracks, albums, playlists, mixes, artists, and favorites, downloads them in the best quality your account allows, tags them (cover, credits, lyrics, ReplayGain), uses embedded ownership tags to skip matching downloads, and supports MP3 output.
 
 ## Features
 
 - Download from URLs, `kind:id` references, `favorites:*`, or a list piped from `search --refs`
 - Qualities `LOW`, `HIGH`, `LOSSLESS` with fallback to a lower one when a track lacks the requested one
-- Tagging for FLAC, MP4, MP3, and Ogg; embedded and saved covers; `.lrc` lyrics; credits
-- Failure isolation: one failed track does not stop the run; `failed retry` replays the failures
+- Tagged audio with embedded lyrics and credits, plus embedded and saved covers
+- Failure isolation: one failed track does not stop the run. `retry REQUEST_ID` replays a retained request
 - Retries with backoff, rate limiting, and timeouts for every request; graceful Ctrl-C
-- Conversion to FLAC, ALAC, MP3, AAC, Opus, or Vorbis, next to the original or replacing it
+- Native audio, MP3, or both FLAC and MP3
 - Text output with progress bars, or JSON on stdout (`-f json`) for scripts
 - A core (services, adapters, runtime) that is independent of the CLI, so other interfaces can reuse it
 
@@ -18,7 +18,7 @@ Command-line downloader for Tidal. It resolves tracks, albums, playlists, mixes,
 - Python 3.14+
 - [uv](https://docs.astral.sh/uv/)
 - A Tidal account with a subscription
-- Optional: [ffmpeg](https://ffmpeg.org/) on `PATH` (or `UYERIP_CONVERSION__FFMPEG_PATH`) for `--convert` and `-m`
+- [ffmpeg](https://ffmpeg.org/) on `PATH` or configured with `UYERIP_CONVERSION__FFMPEG_PATH`
 
 ## Install
 
@@ -103,13 +103,11 @@ uyerip download -i refs.txt              # one reference per line; `#` comments 
 cat refs.txt | uyerip download           # stdin is read when there are no arguments and no -i
 uyerip download 123456 --type album      # kind of bare numeric IDs (default: track)
 uyerip download album:123456 --dry-run   # planned paths only
-uyerip download album:123456 --force --no-db
+uyerip download album:123456 --force
 uyerip download playlist:... --playlist-layout library --original-album --no-renumber
 uyerip download track:123456 --flac
 uyerip download track:123456 --mp3
 uyerip download album:123456 --flac --mp3 v:2
-uyerip download album:123456 --convert opus:192 --replace-original
-uyerip download album:123456 -m          # FLAC plus an MP3 320 copy
 uyerip -f json download album:123456 > report.json
 ```
 
@@ -121,34 +119,32 @@ References are Tidal URLs (`tidal.com/browse/...`, `listen.tidal.com/...`, a tra
 | `--type KIND` | Kind of bare numeric IDs |
 | `-q`, `--quality` | `LOW`, `HIGH`, or `LOSSLESS`; lower qualities are tried when a track lacks the requested one |
 | `-o`, `--output-dir` | Download root |
-| `--force` | Download tracks that the history already lists |
-| `--no-db` | Neither read nor write the history database |
+| `--force` | Refresh matching files already on disk |
 | `--playlist-layout folder\|library` | Tracks in the playlist folder, or in their album folders |
 | `--playlist-as-album` / `--original-album` | Tag playlist tracks with the playlist name as the album (folder layout) |
 | `--renumber` / `--no-renumber` | Number playlist tracks by position (folder layout) |
 | `--flac` | Require a lossless stream and keep the FLAC |
 | `--mp3 [c:BITRATE\|v:QUALITY]` | Save MP3, at 320 kbps CBR by default. Add `--flac` to keep both audio files |
-| `--convert CODEC[:BITRATE]` | Convert with ffmpeg: FLAC, ALAC, MP3, AAC, OPUS, VORBIS |
-| `--keep-original` / `--replace-original` | Keep the original next to the conversion, or delete it after the converted file is verified |
-| `-m`, `--mp3-320` | Preset: an MP3 320 kbps copy; cannot be combined with `--convert` |
 | `--dry-run` | Show the planned paths without downloading |
 
 Defaults come from the settings (see [Configuration](#configuration)); options override them for one run. The run ends with a summary table, or with the report as JSON for `-f json`.
 
 Press Ctrl-C once to stop gracefully: running tracks are cancelled, temporary files removed, and the partial report printed (exit code 130). A second Ctrl-C cancels at once.
 
-#### Playlist layouts
+#### Download layout
 
-- `folder` (default): tracks sit in one playlist folder, numbered by position (`--no-renumber` keeps album track numbers) and, unless `--original-album` is set, tagged with the playlist name as the album.
-- `library`: tracks go to their own album folders as for album downloads, and a `.m3u8` file lists them (`UYERIP_PLAYLISTS__WRITE_M3U8`).
+Albums and EPs go under `Album Artist/Year - Album/01. Title.ext`. Albums without a year use the album title alone. Multi-disc albums get `Disc N` folders by default. Single releases in the library use `Album Artist/Singles/01. Title.ext`. New entries take the next number in the folder. Set `layout.singles_numbering = "chronological"` to reorder owned files by release date.
 
-#### Conversion
+Direct track references and `favorites:tracks` use `Artist - Title.ext` in the download root.
 
-`--mp3 c:256` sets a constant bitrate of 256 kbps. `--mp3 v:2` uses LAME variable bitrate at quality level 2 (0 is highest, 9 is lowest). Both options also accept an equals sign, as in `--mp3=c:256`. MP3 conversion requires ffmpeg. In MP3-only mode the source is removed after verification and kept if conversion fails.
+- `folder` (default) puts playlist tracks in one playlist folder. Use `--no-renumber` to keep album track numbers and `--original-album` to keep original album tags.
+- `library` places playlist tracks with their releases. Both layouts produce audio files without a playlist sidecar.
 
-`--flac` fails individual tracks without an available FLAC stream. Downloads without `--flac` follow the requested stream quality and can fall back to M4A. The format flags choose the output codec, bitrate, and whether to keep the source for one run. They conflict with `--convert`, `-m`, `--keep-original`, and `--replace-original`. CBR conversion can adjust the sample rate to preserve the requested bitrate. Use `--force` to download a track already in history in another format.
+#### Output formats
 
-`--convert CODEC[:BITRATE]` runs ffmpeg after each track is tagged. By default the converted file is written next to the original (`conversion.mode = "copy"`; `conversion.copy_suffix`, at most 32 bytes, is added to the name when both files have the same extension, for example FLAC to FLAC). With `--replace-original` the original is deleted only after the converted file is verified (the output is checked before the original is removed); if conversion fails, the original stays. `-m` is the preset for an MP3 320 kbps copy. Converted files keep the tags and cover. A missing ffmpeg ends the run with exit code 6.
+The default saves audio in the delivered stream format, with fallback from FLAC to M4A when lossless is unavailable. `--flac` requires a FLAC stream. `--mp3` writes MP3 only, and `--flac --mp3` saves both. `--mp3 c:256` sets a constant bitrate of 256 kbps. `--mp3 v:2` uses LAME variable bitrate at quality level 2 (0 is highest, 9 is lowest). Both forms also accept an equals sign, as in `--mp3=c:256`.
+
+ffmpeg is required for every real download. Dry runs can plan paths without it. Lyrics are embedded in audio tags when available and enabled.
 
 ### search
 
@@ -170,17 +166,18 @@ uyerip auth status              # always exits 0; shows whether a session is sto
 uyerip auth logout
 ```
 
-### history and failed
+### history and retry
 
 ```bash
-uyerip history list --limit 20
-uyerip history forget 123 456       # download these tracks again next time
-uyerip failed list
-uyerip failed retry [-q QUALITY] [-o DIR] [--flac] [--mp3 [c:BITRATE|v:QUALITY]] [--dry-run]
-uyerip failed clear [REF...]        # all failures when no reference is given
+uyerip history list -o ~/Music/tidal --limit 20
+uyerip retry REQUEST_ID
+uyerip retry REQUEST_ID -o ~/Music/tidal --force
+uyerip retry REQUEST_ID --dry-run
 ```
 
-`failed retry` downloads every recorded failure again; references that succeed leave the list. It accepts the same conversion options as `download`. Both commands read the SQLite history (`UYERIP_DATABASE__*`); with `UYERIP_DATABASE__ENABLED=false` they are empty.
+`history list` scans the download root for audio files with embedded uyerip ownership tags and shows them newest first. It defaults to `downloads.folder`. The library reflects files currently on disk.
+
+Use the request ID from the download report to replay the original references and options. A retry gets a new ID and normally skips matching files already on disk. Use `-o` to change the destination, `--force` to refresh matching files, or `--dry-run` to plan paths. Request journals are kept under the log directory for 30 days by default. Set `log.download_retention_days` to change that duration and use `uyerip config path` to locate the journals.
 
 ### config
 
@@ -194,8 +191,8 @@ uyerip config path                  # config file, .env, session file, database,
 
 - Exit code 4, "Not logged in" or a rejected session: run `uyerip auth login` again. Tokens refresh on their own; a revoked refresh token needs a new login.
 - HTTP 429 or slow runs: uyerip retries with backoff and honors `Retry-After`. Lower `UYERIP_DOWNLOADS__MAX_CONCURRENT` or `UYERIP_DOWNLOADS__REQUESTS_PER_MINUTE`.
-- Exit code 6, ffmpeg missing: install ffmpeg or set `UYERIP_CONVERSION__FFMPEG_PATH`; downloads without conversion do not need it.
-- Exit code 3: some tracks failed. `uyerip failed list` shows why; `uyerip failed retry` tries them again.
+- Exit code 6 means ffmpeg is missing. Install it or set `UYERIP_CONVERSION__FFMPEG_PATH`.
+- Exit code 3 means some tracks failed. The report lists the reasons and the request ID for `uyerip retry`.
 - Exit code 9, "Asset is not ready for playback" (401 subStatus 4005): the session's OAuth client may not play streams. Sessions made with an older uyerip used a client Tidal no longer lets stream: run `uyerip auth login` again. Otherwise run `uyerip auth import-desktop`, or set `UYERIP_TIDAL__CLIENT_ID` and `UYERIP_TIDAL__CLIENT_SECRET` and run `uyerip auth login` again.
 - `uyerip --verbose ...` raises the log level; `uyerip config path` shows the log directory.
 
@@ -209,9 +206,9 @@ uyerip config path                  # config file, .env, session file, database,
 | 3 | Some tracks failed (the others completed) |
 | 4 | Not logged in or the session was rejected |
 | 5 | Tidal API error after retries |
-| 6 | ffmpeg missing (conversion requested) |
+| 6 | ffmpeg missing |
 | 7 | An audio file could not be tagged or converted |
-| 8 | The history database cannot be opened |
+| 8 | A download journal could not be read or written |
 | 9 | Tidal refused playback for the session's client |
 | 130 | Cancelled with Ctrl-C |
 
@@ -281,16 +278,16 @@ On macOS, `uyerip auth import-desktop` instead reads the session of an already s
 | Prefix | Controls |
 |--------|----------|
 | `UYERIP_CONSOLE__*` | Rich console (width, colors, markup, quiet mode) |
-| `UYERIP_LOG__*` | Log levels, console renderer, log directory, file rotation |
+| `UYERIP_LOG__*` | Log levels, console renderer, log directory, file rotation, request journal retention |
 | `UYERIP_TIDAL__*` | Quality, session file, credential overrides, country code |
 | `UYERIP_DOWNLOADS__*` | Download folder, concurrency, rate limit, timeouts, retries |
-| `UYERIP_NAMING__*` | Folder and file name templates |
-| `UYERIP_PLAYLISTS__*` | Playlist layout, numbering, `.m3u8` |
+| `UYERIP_NAMING__*` | Legacy naming templates and filename sanitization |
+| `UYERIP_LAYOUT__*` | Relative path templates, rules, and Singles numbering |
+| `UYERIP_PLAYLISTS__*` | Playlist layout and numbering |
 | `UYERIP_ARTIST__*` | Discography filters |
 | `UYERIP_ARTWORK__*` | Cover embedding and saving |
 | `UYERIP_METADATA__*` | Lyrics, credits, ReplayGain, excluded tags |
-| `UYERIP_DATABASE__*` | Download history database |
-| `UYERIP_CONVERSION__*` | ffmpeg conversion |
+| `UYERIP_CONVERSION__FFMPEG_PATH` | ffmpeg executable |
 
 ```env
 UYERIP_LOG__LEVEL=DEBUG
@@ -308,15 +305,25 @@ quality = "LOSSLESS"
 folder = "~/Music/uyerip"
 max_concurrent = 4
 
-[naming]
-album_folder = "{albumartist} - {year} - {album}"
+[layout]
+track = "{albumartist}/{album}/{tracknumber:02d}. {title}"
+singles_numbering = "append"
+
+[[layout.rules]]
+when = { source = "artist", release_type = "single" }
+track = "{albumartist}/Singles/{sequence:02d}. {title}"
+
+[[layout.rules]]
+when = { source = "playlist", playlist_layout = "folder" }
+track = "{playlist}/{playlist_position:02d}. {artist} - {title}"
 
 [conversion]
-enabled = true
-codec = "MP3"
-mode = "copy"
-copy_suffix = " [320]"
+ffmpeg_path = "ffmpeg"
 ```
+
+Rules run in order. The first rule whose `when` fields all match supplies the path. Otherwise uyerip uses `layout.track`, or the built-in layout when that setting is omitted. Rules accept `source` (reference kinds such as `album` and `favorites:tracks`), `release_type` (lowercase, such as `single`), `playlist_layout` (`folder` or `library`), `multi_disc` (boolean), `quality` (`LOW`, `HIGH`, `LOSSLESS`), `ext` (lowercase without the dot), and `codec` (uppercase, such as `FLAC` or `MP3`).
+
+Path templates use slash-separated relative components. uyerip appends the output extension. Templates can use track, album, and playlist fields, plus `{ext}`, `{playlist_position}`, and `{sequence}`. Put `{sequence:02d}` at the start of the filename followed by a separator, as in the example. Explicit legacy templates in `naming` or an explicit `downloads.singles_in_album_folder` retain the legacy layout unless a `layout.track` or layout rule is configured.
 
 Name templates use `str.format` fields and are validated at load. `UYERIP_LOG__FILE_NAME` and `UYERIP_ARTWORK__FILE_NAME` are basenames only. `UYERIP_METADATA__EXCLUDE_TAGS` is a JSON list.
 
@@ -338,11 +345,11 @@ src/
     │   ├── errors.py        # ServiceError → stderr message and exit code
     │   ├── execution.py     # run a command's async work; Ctrl-C handling
     │   ├── input.py         # references from arguments, a file, or stdin
-    │   ├── options.py       # option definitions shared by download and failed retry
+    │   ├── options.py       # option definitions shared by download and retry
     │   ├── reporting.py     # Rich progress sink and report rendering
     │   ├── callbacks/       # eager option callbacks (--version, --authors)
-    │   └── commands/        # download, search, auth, history, failed, config, completion
-    ├── adapters/            # external systems (Tidal API, files, tagging, SQLite, ffmpeg)
+    │   └── commands/        # download, search, auth, history, retry, config, completion
+    ├── adapters/            # external systems (Tidal API, files, tagging, ffmpeg)
     │   └── tidal/
     ├── config/              # Settings sections and the TOML source
     ├── runtime/             # composition root shared by all interfaces: Runtime, options, cancel token

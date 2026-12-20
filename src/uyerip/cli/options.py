@@ -4,7 +4,6 @@ from typing import Annotated, Any
 from typer import Option
 from typer.core import TyperCommand, TyperOption
 
-from uyerip.services.jobs import ConversionMode
 from uyerip.services.models import Quality
 
 QualityOption = Annotated[
@@ -14,25 +13,6 @@ QualityOption = Annotated[
 OutputDirOption = Annotated[
     Path | None,
     Option("--output-dir", "-o", help="Download root; the `downloads.folder` setting if omitted."),
-]
-ConvertOption = Annotated[
-    str | None,
-    Option(
-        "--convert",
-        metavar="CODEC[:BITRATE]",
-        help="Convert tracks with ffmpeg: FLAC, ALAC, MP3, AAC, OPUS, or VORBIS; bitrate in kbps.",
-    ),
-]
-KeepOriginalOption = Annotated[
-    bool | None,
-    Option(
-        "--keep-original/--replace-original",
-        help="Keep the original next to the conversion, or delete it after verification.",
-    ),
-]
-Mp3Option = Annotated[
-    bool,
-    Option("--mp3-320", "-m", help="Preset: an MP3 320 kbps copy; excludes --convert."),
 ]
 FlacOutputOption = Annotated[
     bool,
@@ -46,6 +26,7 @@ Mp3OutputOption = Annotated[
         help="Save MP3 at 320 kbps CBR by default. Add --flac to keep both files.",
     ),
 ]
+ForceOption = Annotated[bool, Option("--force", help="Redownload matching audio files.")]
 DryRunOption = Annotated[
     bool,
     Option("--dry-run", help="Show the planned paths without downloading."),
@@ -100,10 +81,3 @@ def _takes_next_value(arg: str, value_options: set[str]) -> bool:
             False,
         )
     return False
-
-
-def conversion_mode(keep_original: bool | None) -> ConversionMode | None:
-    """Map the keep/replace flag pair to a conversion mode; `None` when neither is given."""
-    if keep_original is None:
-        return None
-    return ConversionMode.COPY if keep_original else ConversionMode.REPLACE

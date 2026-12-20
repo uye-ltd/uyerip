@@ -1,8 +1,9 @@
 import os
+import re
 from collections.abc import Iterator
 from pathlib import Path
 from string import Formatter
-from typing import Annotated, Literal
+from typing import Annotated, Literal, get_origin
 
 from platformdirs import user_config_path, user_data_path, user_log_path
 from pydantic import AfterValidator, BaseModel, Field, SecretStr, field_validator
@@ -17,8 +18,6 @@ from pydantic_settings import (
 type LogLevel = Literal["DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"]
 type UserPath = Annotated[Path, AfterValidator(Path.expanduser)]
 
-# Must match MAX_COPY_SUFFIX_BYTES in uyerip.services.naming.
-MAX_COPY_SUFFIX_BYTES = 32
 CONFIG_FILE_VARIABLE = "UYERIP_CONFIG_FILE"
 ARTWORK_SIZES = (80, 160, 320, 640, 1280)
 
@@ -109,6 +108,9 @@ class LogSettings(BaseModel):
     )
     file_max_bytes: int = Field(
         default=4 * 1024 * 1024, ge=0, description="File size that triggers rotation"
+    )
+    download_retention_days: int = Field(
+        default=30, ge=1, description="Days to retain download reports"
     )
     file_backup_count: int = Field(default=5, ge=0, description="Rotated files to keep")
 
@@ -209,6 +211,64 @@ class NamingSettings(BaseModel):
         return validate_template(value, PLAYLIST_FIELDS)
 
 
+LAYOUT_FIELDS = TRACK_FIELDS | PLAYLIST_FIELDS | {"ext", "codec", "sequence", "playlist_position"}
+LAYOUT_CONDITIONS = frozenset(
+    {"source", "release_type", "playlist_layout", "multi_disc", "quality", "ext", "codec"}
+)
+_SEQUENCE_PREFIX = re.compile(r"^\{sequence(?::0?[1-9][0-9]*d)?\}(?=[ ._\-])")
+
+
+def _validate_layout_path(template: str) -> str:
+    parts = template.split("/")
+    if any(
+        part in {"", ".", ".."} or "\\" in part or ":" in part.split("{", 1)[0] for part in parts
+    ):
+        raise ValueError(f"Invalid relative path template: {template!r}")
+    for part in parts:
+        validate_template(part, LAYOUT_FIELDS)
+    if "{sequence" in template and (
+        "{sequence" in "/".join(parts[:-1])
+        or _SEQUENCE_PREFIX.match(parts[-1]) is None
+        or parts[-1].count("{sequence") > 1
+    ):
+        raise ValueError("sequence must start the file name and be followed by a separator")
+    return template
+
+
+type LayoutPath = Annotated[str, AfterValidator(_validate_layout_path)]
+
+
+class LayoutRuleSettings(BaseModel):
+    """Select a path template by matching download properties."""
+
+    track: LayoutPath = Field(description="Relative audio path template without the extension")
+    when: dict[str, str | bool] = Field(
+        default_factory=dict, description="Required property values"
+    )
+
+    @field_validator("when")
+    @classmethod
+    def _validate_conditions(cls, when: dict[str, str | bool]) -> dict[str, str | bool]:
+        for key, value in when.items():
+            if key not in LAYOUT_CONDITIONS or (key == "multi_disc") != isinstance(value, bool):
+                raise ValueError(f"Invalid layout condition: {key}={value!r}")
+        return when
+
+
+class LayoutSettings(BaseModel):
+    """Path templates and ordering for single releases."""
+
+    track: LayoutPath | None = Field(
+        default=None, description="Default relative audio path template"
+    )
+    rules: list[LayoutRuleSettings] = Field(
+        default_factory=list, description="First matching path rule; a JSON list in the environment"
+    )
+    singles_numbering: Literal["append", "chronological"] = Field(
+        default="append", description="Number new singles or reorder the folder chronologically"
+    )
+
+
 class PlaylistSettings(BaseModel):
     """Playlist download layout."""
 
@@ -222,7 +282,6 @@ class PlaylistSettings(BaseModel):
     renumber: bool = Field(
         default=True, description="Number tracks by playlist position (folder layout)"
     )
-    write_m3u8: bool = Field(default=True, description="Write an .m3u8 playlist file")
 
 
 class ArtistSettings(BaseModel):
@@ -275,10 +334,9 @@ class ArtworkSettings(BaseModel):
 
 
 class MetadataSettings(BaseModel):
-    """Tags and sidecar files."""
+    """Embedded track tags."""
 
     embed_lyrics: bool = Field(default=True, description="Embed lyrics in the LYRICS tag")
-    write_lrc: bool = Field(default=True, description="Write a .lrc sidecar with synced lyrics")
     credits: bool = Field(default=True, description="Write composer, lyricist, and producer tags")
     replaygain: bool = Field(default=True, description="Write ReplayGain tags")
     exclude_tags: list[str] = Field(
@@ -286,53 +344,8 @@ class MetadataSettings(BaseModel):
     )
 
 
-class DatabaseSettings(BaseModel):
-    """Download history database."""
-
-    enabled: bool = Field(default=True, description="Record downloads and failures")
-    path: UserPath | None = Field(
-        default=None, description="SQLite file; the platform user data directory if unset"
-    )
-
-    @property
-    def resolved_path(self) -> Path:
-        """Select the explicit database path or the platform default."""
-        return self.path if self.path is not None else user_data_path("uyerip") / "uyerip.db"
-
-
 class ConversionSettings(BaseModel):
-    """Post-download conversion with ffmpeg."""
-
-    enabled: bool = Field(default=False, description="Convert tracks after download")
-    codec: Literal["FLAC", "ALAC", "MP3", "AAC", "OPUS", "VORBIS"] = Field(
-        default="MP3", description="Target codec"
-    )
-    mode: Literal["copy", "replace"] = Field(
-        default="copy",
-        description="`copy` keeps the original; `replace` deletes it after verification",
-    )
-    lossy_bitrate: int = Field(
-        default=320, ge=32, le=512, description="Bitrate in kbps for lossy codecs"
-    )
-    sample_rate: int | None = Field(
-        default=None, ge=8000, description="Target sample rate in Hz; kept if unset"
-    )
-    bit_depth: Literal[16, 24] | None = Field(
-        default=None, description="Target bit depth for lossless codecs; kept if unset"
-    )
-    copy_suffix: str = Field(
-        default="",
-        description="Appended to the copy's stem when its extension equals the source's; "
-        f"at most {MAX_COPY_SUFFIX_BYTES} bytes",
-    )
-
-    @field_validator("copy_suffix")
-    @classmethod
-    def _limit_copy_suffix(cls, value: str) -> str:
-        """Keep the copy's file name within the reserved length."""
-        if len(value.encode()) > MAX_COPY_SUFFIX_BYTES:
-            raise ValueError(f"Copy suffix must be at most {MAX_COPY_SUFFIX_BYTES} bytes")
-        return value
+    """ffmpeg executable configuration."""
 
     ffmpeg_path: str = Field(default="ffmpeg", description="ffmpeg executable")
 
@@ -361,11 +374,11 @@ class Settings(BaseSettings):
     tidal: TidalSettings = Field(default_factory=TidalSettings)
     downloads: DownloadSettings = Field(default_factory=DownloadSettings)
     naming: NamingSettings = Field(default_factory=NamingSettings)
+    layout: LayoutSettings = Field(default_factory=LayoutSettings)
     playlists: PlaylistSettings = Field(default_factory=PlaylistSettings)
     artist: ArtistSettings = Field(default_factory=ArtistSettings)
     artwork: ArtworkSettings = Field(default_factory=ArtworkSettings)
     metadata: MetadataSettings = Field(default_factory=MetadataSettings)
-    database: DatabaseSettings = Field(default_factory=DatabaseSettings)
     conversion: ConversionSettings = Field(default_factory=ConversionSettings)
 
     @classmethod
@@ -384,6 +397,8 @@ class Settings(BaseSettings):
 
 def nested_model(field: FieldInfo) -> type[BaseModel] | None:
     """Return the settings model of a nested section, if the field is one."""
+    if get_origin(field.annotation) is list:
+        return None
     for candidate in getattr(field.annotation, "__args__", (field.annotation,)):
         if isinstance(candidate, type) and issubclass(candidate, BaseModel):
             return candidate

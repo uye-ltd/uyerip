@@ -33,7 +33,7 @@ from uyerip.services.models import (
     RunReport,
     TrackOutcome,
 )
-from uyerip.services.naming import NamingOptions
+from uyerip.services.naming import LayoutOptions, LayoutRule, NamingOptions
 
 NOW = datetime(2026, 12, 18, 12, 0, tzinfo=UTC)
 TRACK_REF = ItemRef(ItemKind.TRACK, "1")
@@ -42,12 +42,12 @@ REPORT = RunReport("req-1", (OUTCOME,), NOW, NOW)
 FULL_OPTIONS = DownloadOptions(
     quality=Quality.HIGH,
     force=True,
-    use_db=False,
+    strict_quality=True,
+    verification_retries=1,
     output_dir=Path("/srv/music"),
     playlist_layout=PlaylistLayout.LIBRARY,
     album_as_playlist=False,
     renumber=False,
-    write_m3u8=False,
     conversion=ConversionOptions(
         codec=Codec.OPUS,
         mode=ConversionMode.REPLACE,
@@ -58,9 +58,12 @@ FULL_OPTIONS = DownloadOptions(
     ),
     dry_run=True,
     max_concurrent=2,
+    layout=LayoutOptions(
+        track="{title}", rules=(LayoutRule("{artist}/{title}", (("source", "track"),)),)
+    ),
     naming=NamingOptions(album_folder="{album}", ascii_only=True, max_name_bytes=100),
     artwork=ArtworkOptions(embed=False, embed_px=640, save=False, save_px=320, file_name="f.jpg"),
-    metadata=MetadataOptions(write_lrc=False, exclude_tags=("COMMENT",)),
+    metadata=MetadataOptions(embed_lyrics=False, exclude_tags=("COMMENT",)),
     artist=ArtistOptions(include_eps_singles=False, main_artist_only=True, dedupe_titles=False),
 )
 
@@ -85,15 +88,7 @@ def test_codec_table(codec: Codec, extension: str, lossless: bool) -> None:
     assert (codec.extension, codec.lossless) == (extension, lossless)
 
 
-def test_codecs_and_defaults_match_config() -> None:
-    conversion = config.ConversionSettings()
-    defaults = ConversionOptions()
-
-    assert {codec.value for codec in Codec} == set(
-        config.ConversionSettings.model_fields["codec"].annotation.__args__  # type: ignore[union-attr]  # Literal.
-    )
-    assert (defaults.codec, defaults.mode) == (conversion.codec, conversion.mode)
-    assert defaults.lossy_bitrate == conversion.lossy_bitrate
+def test_defaults_match_config() -> None:
     assert ArtworkOptions() == ArtworkOptions(**config.ArtworkSettings().model_dump())
     metadata: dict[str, Any] = config.MetadataSettings().model_dump() | {"exclude_tags": ()}
     assert MetadataOptions() == MetadataOptions(**metadata)
@@ -104,6 +99,10 @@ def test_codecs_and_defaults_match_config() -> None:
 @pytest.mark.parametrize(
     ("change", "message"),
     [
+        ({"mp3_cbr": True, "lossy_bitrate": 123}, "Unsupported MP3 CBR"),
+        ({"mp3_vbr_quality": 10}, "MP3 VBR quality"),
+        ({"codec": Codec.FLAC, "mp3_vbr_quality": 3}, "require the MP3 codec"),
+        ({"mp3_cbr": True, "mp3_vbr_quality": 3}, "cannot be combined"),
         ({"lossy_bitrate": 0}, "lossy_bitrate"),
         ({"sample_rate": -1}, "sample_rate"),
         ({"bit_depth": 20}, "bit_depth"),
@@ -183,7 +182,7 @@ def test_partial_option_groups_fill_from_defaults() -> None:
     options = DownloadOptions.from_dict(data, FULL_OPTIONS)
 
     assert options.metadata == MetadataOptions(
-        write_lrc=False, credits=False, exclude_tags=("COMMENT",)
+        embed_lyrics=False, credits=False, exclude_tags=("COMMENT",)
     )
     assert options.artwork.save
     assert options.artwork.save_px == 320
@@ -211,8 +210,14 @@ def _request_dict(**change: object) -> dict[str, Any]:
         (_request_dict(refs=["https://tidal.com/track/1"]), "Unknown item kind"),
         (_request_dict(refs="track:1"), "expected a list"),
         (_request_dict(options=[]), "expected an object"),
+        (
+            _request_dict(options={"layout": {"rules": [{"when": {"source": 1}}]}}),
+            "expected condition values",
+        ),
+        (_request_dict(options={"quality": "LOW", "require_flac": True}), "FLAC requires lossless"),
         (_request_dict(options={"quality": "HI_RES"}), "options.quality"),
         (_request_dict(options={"force": "yes"}), "expected a boolean"),
+        (_request_dict(options={"verification_retries": -1}), "must be nonnegative"),
         (_request_dict(options={"max_concurrent": 0}), "max_concurrent must be positive"),
         (_request_dict(options={"output_dir": ""}), "non-empty path"),
         (_request_dict(options={"conversion": {"codec": "WAV"}}), "conversion.codec"),

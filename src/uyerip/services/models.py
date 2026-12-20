@@ -354,6 +354,7 @@ class TrackTags:
     credits: Credits | None = None
     replaygain: bool = True
     exclude_tags: frozenset[str] = frozenset()
+    identity: MediaIdentity | None = None
 
 
 class OutcomeStatus(StrEnum):
@@ -428,6 +429,7 @@ class RunReport:
     started_at: datetime
     finished_at: datetime
     cancelled: bool = False
+    renames: tuple[tuple[Path, Path], ...] = ()
 
     def count(self, status: OutcomeStatus) -> int:
         """Number of outcomes with a status."""
@@ -472,6 +474,7 @@ class RunReport:
             "started_at": self.started_at.isoformat(),
             "finished_at": self.finished_at.isoformat(),
             "cancelled": self.cancelled,
+            "renames": [{"from": str(old), "to": str(new)} for old, new in self.renames],
             "downloaded": self.downloaded,
             "skipped": self.skipped,
             "planned": self.planned,
@@ -483,38 +486,40 @@ class RunReport:
         """Validate and convert a dict made by `to_dict`; the counts are recomputed."""
         reader = Reader(data, "report")
         reader.check_schema()
+        renames = []
+        if reader.has("renames"):
+            for raw in reader.items("renames"):
+                rename = Reader(raw, "rename")
+                renames.append((Path(rename.text("from")), Path(rename.text("to"))))
         return cls(
             request_id=reader.text("request_id"),
             outcomes=tuple(TrackOutcome.from_dict(item) for item in reader.items("outcomes")),
             started_at=reader.timestamp("started_at"),
             finished_at=reader.timestamp("finished_at"),
             cancelled=reader.flag("cancelled", default=False),
+            renames=tuple(renames),
         )
 
 
 @dataclass(frozen=True, slots=True)
-class DownloadRecord:
-    """Ledger entry of a downloaded track."""
+class MediaIdentity:
+    """Download metadata embedded in an audio file."""
 
     track_id: str
-    path: Path
+    album_id: str
+    release_type: AlbumType
+    release_date: date | None
+    source: str
+    saved_at: datetime
     quality: Quality
-    downloaded_at: datetime
+    role: str
+    numbered: bool
+    codec: str | None = None
+    profile: str | None = None
+    placement: str | None = None
     bit_depth: int | None = None
     sample_rate: int | None = None
     isrc: str | None = None
-    album_id: str | None = None
-    extra_paths: tuple[Path, ...] = ()
-
-
-@dataclass(frozen=True, slots=True)
-class FailureRecord:
-    """Ledger entry of a failed reference."""
-
-    ref: ItemRef
-    reason: str
-    attempts: int
-    last_failed_at: datetime
 
 
 @dataclass(frozen=True, slots=True)
