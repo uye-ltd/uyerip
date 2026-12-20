@@ -238,6 +238,69 @@ def test_download_positive_toggles(fake: FakeRuntime) -> None:
     assert options.conversion.mode is ConversionMode.COPY
 
 
+@pytest.mark.parametrize(
+    ("flags", "keep_flac", "bitrate", "vbr"),
+    [
+        (["--flac"], True, None, None),
+        (["--mp3"], False, 320, None),
+        (["--flac", "--mp3"], True, 320, None),
+        (["--mp3", "c:256"], False, 256, None),
+        (["--mp3=c:256"], False, 256, None),
+        (["--mp3", "v:2"], False, 320, 2),
+        (["--mp3=v:0", "--flac"], True, 320, 0),
+    ],
+)
+def test_audio_outputs(
+    fake: FakeRuntime, flags: list[str], keep_flac: bool, bitrate: int | None, vbr: int | None
+) -> None:
+    result = runner.invoke(app, ["download", *flags, "album:1"])
+
+    assert result.exit_code == 0, result.output
+    options = fake.last_options()
+    assert options.require_flac is keep_flac
+    if bitrate is None:
+        assert options.conversion is None
+    else:
+        assert options.conversion is not None
+        assert options.conversion.codec is Codec.MP3
+        assert options.conversion.lossy_bitrate == bitrate
+        assert options.conversion.mp3_vbr_quality == vbr
+        assert options.conversion.mp3_cbr is (vbr is None)
+        assert options.conversion.mode is (
+            ConversionMode.COPY if keep_flac else ConversionMode.REPLACE
+        )
+
+
+@pytest.mark.parametrize(
+    ("flags", "message"),
+    [
+        (["--mp3=c:257"], "Unsupported MP3 CBR bitrate"),
+        (["--mp3", "c:0"], "lossy_bitrate must be positive"),
+        (["--mp3", "v:10"], "MP3 VBR quality must be between 0 and 9"),
+        (["--mp3", "v:no"], "MP3 encoding must be"),
+        (["--mp3=v:"], "MP3 encoding must be"),
+        (["--mp3", "-m"], "legacy conversion options"),
+        (["--flac", "--convert", "opus"], "legacy conversion options"),
+        (["--mp3", "--keep-original"], "legacy conversion options"),
+        (["--flac", "-q", "HIGH"], "FLAC requires lossless stream quality"),
+    ],
+)
+def test_invalid_audio_outputs(fake: FakeRuntime, flags: list[str], message: str) -> None:
+    result = runner.invoke(app, ["download", "album:1", *flags])
+
+    assert result.exit_code == 2
+    assert message in plain(result.stderr)
+    assert fake.calls == []
+
+
+def test_mp3_spelling_in_option_value(fake: FakeRuntime) -> None:
+    result = runner.invoke(app, ["download", "album:1", "-o", "--mp3"])
+
+    assert result.exit_code == 0
+    assert fake.last_options().output_dir == Path("--mp3")
+    assert fake.last_options().conversion is None
+
+
 def test_download_mp3_preset(fake: FakeRuntime) -> None:
     result = runner.invoke(app, ["download", "album:1", "--mp3-320"])
 

@@ -140,6 +140,15 @@ def test_request_round_trip() -> None:
     assert DownloadRequest.from_dict(data) == request
 
 
+def test_audio_format_options_round_trip() -> None:
+    options = DownloadOptions(require_flac=True, conversion=ConversionOptions(mp3_vbr_quality=2))
+
+    assert DownloadOptions.from_dict(_json(options.to_dict())) == options
+    assert DownloadOptions.from_dict({"conversion": {"codec": "MP3"}}) == DownloadOptions(
+        conversion=ConversionOptions()
+    )
+
+
 def test_request_without_options_uses_defaults() -> None:
     data = {"schema_version": 1, "request_id": "r", "refs": ["album:5"]}
 

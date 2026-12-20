@@ -13,6 +13,13 @@ from uyerip.services.errors import MediaError, ToolMissingError
 from uyerip.services.jobs import Codec, ConversionOptions
 
 STDERR_TAIL: Final = 800
+_MPEG1_MIN_RATE: Final = 32000
+_MPEG2_MIN_RATE: Final = 16000
+_MPEG2_MAX_RATE: Final = 24000
+_MPEG2_MAX_BITRATE: Final = 160
+_MPEG2_ONLY_BITRATE: Final = 144
+_MPEG25_MAX_BITRATE: Final = 64
+_MPEG1_MIN_BITRATE: Final = 32
 
 # ffmpeg encoder arguments and muxer name per target codec; the output file is `.part`.
 _CODEC_ARGS: Final = {
@@ -83,7 +90,7 @@ def build_args(
     options: ConversionOptions,
     source: SourceFormat,
 ) -> list[str]:
-    """Build the ffmpeg command; sample rate and bit depth are only ever lowered."""
+    """Build the ffmpeg command for the requested audio format."""
     muxer, codec_args = _CODEC_ARGS[options.codec]
     args = [
         ffmpeg,
@@ -101,7 +108,9 @@ def build_args(
         "-vn",
         *codec_args,
     ]
-    if not options.codec.lossless:
+    if options.mp3_vbr_quality is not None:
+        args += ["-q:a", str(options.mp3_vbr_quality)]
+    elif not options.codec.lossless:
         args += ["-b:a", f"{options.lossy_bitrate}k"]
     args += _resampling_args(options, source)
     return [*args, "-f", muxer, str(dest_part)]
@@ -111,17 +120,31 @@ def _resampling_args(options: ConversionOptions, source: SourceFormat) -> list[s
     args: list[str] = []
     # libopus resamples to 48 kHz or lower on its own, so -ar is not passed for it.
     rate = options.sample_rate
-    if (
-        rate is not None
-        and options.codec is not Codec.OPUS
-        and source.sample_rate is not None
-        and source.sample_rate > rate
-    ):
+    if source.sample_rate is None or rate is None or source.sample_rate <= rate:
+        rate = None
+    if options.mp3_cbr:
+        rate = _mp3_cbr_sample_rate(rate or source.sample_rate, options.lossy_bitrate)
+    if rate is not None and options.codec is not Codec.OPUS and rate != source.sample_rate:
         args += ["-ar", str(rate)]
     depth = options.bit_depth
     if depth is not None and source.bit_depth is not None and source.bit_depth > depth:
         args += _SAMPLE_FORMATS.get((options.codec, depth), [])
     return args
+
+
+def _mp3_cbr_sample_rate(rate: int | None, bitrate: int) -> int | None:
+    # LAME can lower the bitrate when the sample rate selects another MPEG version.
+    if bitrate > _MPEG2_MAX_BITRATE:
+        return max(rate or _MPEG1_MIN_RATE, _MPEG1_MIN_RATE)
+    if bitrate == _MPEG2_ONLY_BITRATE or bitrate < _MPEG1_MIN_BITRATE:
+        return (
+            _MPEG2_MAX_RATE
+            if rate is None or rate > _MPEG2_MAX_RATE
+            else max(rate, _MPEG2_MIN_RATE)
+        )
+    if bitrate > _MPEG25_MAX_BITRATE and (rate is None or rate < _MPEG2_MIN_RATE):
+        return _MPEG2_MIN_RATE
+    return rate
 
 
 class FfmpegTranscoder:
@@ -146,7 +169,8 @@ class FfmpegTranscoder:
             stderr, code = await self._run(args)
             if code != 0:
                 raise MediaError(f"ffmpeg failed for {src.name} (exit {code}): {stderr}")
-            await asyncio.to_thread(_verify, dest_part, src.name)
+            bitrate = options.lossy_bitrate if options.mp3_cbr else None
+            await asyncio.to_thread(_verify, dest_part, src.name, bitrate)
         except BaseException:
             remove_file(dest_part)
             raise
@@ -169,12 +193,14 @@ class FfmpegTranscoder:
         return text[-STDERR_TAIL:], process.returncode or 0
 
 
-def _verify(dest_part: Path, name: str) -> None:
+def _verify(dest_part: Path, name: str, mp3_bitrate: int | None) -> None:
     if not dest_part.exists() or dest_part.stat().st_size == 0:
         raise MediaError(f"ffmpeg produced no output for {name}")
     try:
-        readable = mutagen.File(dest_part) is not None
+        audio = mutagen.File(dest_part)
     except mutagen.MutagenError:
-        readable = False
-    if not readable:
+        audio = None
+    if audio is None:
         raise MediaError(f"ffmpeg output for {name} cannot be read back")
+    if mp3_bitrate is not None and getattr(audio.info, "bitrate", None) != mp3_bitrate * 1000:
+        raise MediaError(f"ffmpeg output for {name} does not match {mp3_bitrate} kbps CBR")

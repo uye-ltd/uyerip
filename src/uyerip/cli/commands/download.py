@@ -9,8 +9,10 @@ from uyerip.cli.input import collect_refs
 from uyerip.cli.options import (
     ConvertOption,
     DryRunOption,
+    FlacOutputOption,
     KeepOriginalOption,
     Mp3Option,
+    Mp3OutputOption,
     OutputDirOption,
     QualityOption,
     conversion_mode,
@@ -70,6 +72,8 @@ def download(  # noqa: PLR0913 - one parameter per command-line option
     convert: ConvertOption = None,
     keep_original: KeepOriginalOption = None,
     mp3_320: Mp3Option = False,
+    flac: FlacOutputOption = False,
+    mp3: Mp3OutputOption = None,
     dry_run: DryRunOption = False,
 ) -> None:
     """Download tracks, albums, playlists, mixes, artists, or favorites."""
@@ -88,6 +92,8 @@ def download(  # noqa: PLR0913 - one parameter per command-line option
             convert=convert,
             conversion_mode=conversion_mode(keep_original),
             mp3_preset=mp3_320,
+            flac=flac,
+            mp3=mp3,
             dry_run=True if dry_run else None,
         ),
     )

@@ -5,7 +5,7 @@
 - Python 3.14+
 - [uv](https://docs.astral.sh/uv/getting-started/installation/)
 - A Tidal account with a subscription
-- Optional: ffmpeg on `PATH` for `--convert` and `-m`
+- Optional: ffmpeg on `PATH` for `--mp3`, `--convert`, and `-m`
 
 ## Installation
 
@@ -39,6 +39,7 @@ uv run uyerip auth login          # approve the printed URL and code in a browse
 uv run uyerip auth status
 uv run uyerip download https://tidal.com/browse/album/123456 --dry-run
 uv run uyerip download https://tidal.com/browse/album/123456
+uv run uyerip download https://tidal.com/browse/album/123456 --mp3
 ```
 
 The [home page](index.md) (the README) lists every command, option, exit code, and troubleshooting hint. `uyerip config path` shows where the session, history database, and logs are stored.

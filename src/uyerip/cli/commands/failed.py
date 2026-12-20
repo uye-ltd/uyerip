@@ -8,10 +8,13 @@ from rich.table import Table
 from uyerip.cli.context import AppContext, get_app_context
 from uyerip.cli.execution import run_command
 from uyerip.cli.options import (
+    AudioOutputCommand,
     ConvertOption,
     DryRunOption,
+    FlacOutputOption,
     KeepOriginalOption,
     Mp3Option,
+    Mp3OutputOption,
     OutputDirOption,
     QualityOption,
     conversion_mode,
@@ -44,7 +47,7 @@ def list_failed(ctx: typer.Context) -> None:
     )
 
 
-@app.command("retry")
+@app.command("retry", cls=AudioOutputCommand)
 def retry(  # noqa: PLR0913 - one parameter per command-line option
     ctx: typer.Context,
     *,
@@ -53,6 +56,8 @@ def retry(  # noqa: PLR0913 - one parameter per command-line option
     convert: ConvertOption = None,
     keep_original: KeepOriginalOption = None,
     mp3_320: Mp3Option = False,
+    flac: FlacOutputOption = False,
+    mp3: Mp3OutputOption = None,
     dry_run: DryRunOption = False,
 ) -> None:
     """Download every failed reference again; those that succeed leave the list."""
@@ -65,6 +70,8 @@ def retry(  # noqa: PLR0913 - one parameter per command-line option
             convert=convert,
             conversion_mode=conversion_mode(keep_original),
             mp3_preset=mp3_320,
+            flac=flac,
+            mp3=mp3,
             dry_run=True if dry_run else None,
         ),
     )

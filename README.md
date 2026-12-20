@@ -105,6 +105,9 @@ uyerip download 123456 --type album      # kind of bare numeric IDs (default: tr
 uyerip download album:123456 --dry-run   # planned paths only
 uyerip download album:123456 --force --no-db
 uyerip download playlist:... --playlist-layout library --original-album --no-renumber
+uyerip download track:123456 --flac
+uyerip download track:123456 --mp3
+uyerip download album:123456 --flac --mp3 v:2
 uyerip download album:123456 --convert opus:192 --replace-original
 uyerip download album:123456 -m          # FLAC plus an MP3 320 copy
 uyerip -f json download album:123456 > report.json
@@ -123,6 +126,8 @@ References are Tidal URLs (`tidal.com/browse/...`, `listen.tidal.com/...`, a tra
 | `--playlist-layout folder\|library` | Tracks in the playlist folder, or in their album folders |
 | `--playlist-as-album` / `--original-album` | Tag playlist tracks with the playlist name as the album (folder layout) |
 | `--renumber` / `--no-renumber` | Number playlist tracks by position (folder layout) |
+| `--flac` | Require a lossless stream and keep the FLAC |
+| `--mp3 [c:BITRATE\|v:QUALITY]` | Save MP3, at 320 kbps CBR by default. Add `--flac` to keep both audio files |
 | `--convert CODEC[:BITRATE]` | Convert with ffmpeg: FLAC, ALAC, MP3, AAC, OPUS, VORBIS |
 | `--keep-original` / `--replace-original` | Keep the original next to the conversion, or delete it after the converted file is verified |
 | `-m`, `--mp3-320` | Preset: an MP3 320 kbps copy; cannot be combined with `--convert` |
@@ -138,6 +143,10 @@ Press Ctrl-C once to stop gracefully: running tracks are cancelled, temporary fi
 - `library`: tracks go to their own album folders as for album downloads, and a `.m3u8` file lists them (`UYERIP_PLAYLISTS__WRITE_M3U8`).
 
 #### Conversion
+
+`--mp3 c:256` sets a constant bitrate of 256 kbps. `--mp3 v:2` uses LAME variable bitrate at quality level 2 (0 is highest, 9 is lowest). Both options also accept an equals sign, as in `--mp3=c:256`. MP3 conversion requires ffmpeg. In MP3-only mode the source is removed after verification and kept if conversion fails.
+
+`--flac` fails individual tracks without an available FLAC stream. Downloads without `--flac` follow the requested stream quality and can fall back to M4A. The format flags choose the output codec, bitrate, and whether to keep the source for one run. They conflict with `--convert`, `-m`, `--keep-original`, and `--replace-original`. CBR conversion can adjust the sample rate to preserve the requested bitrate. Use `--force` to download a track already in history in another format.
 
 `--convert CODEC[:BITRATE]` runs ffmpeg after each track is tagged. By default the converted file is written next to the original (`conversion.mode = "copy"`; `conversion.copy_suffix`, at most 32 bytes, is added to the name when both files have the same extension, for example FLAC to FLAC). With `--replace-original` the original is deleted only after the converted file is verified (the output is checked before the original is removed); if conversion fails, the original stays. `-m` is the preset for an MP3 320 kbps copy. Converted files keep the tags and cover. A missing ffmpeg ends the run with exit code 6.
 
@@ -167,11 +176,11 @@ uyerip auth logout
 uyerip history list --limit 20
 uyerip history forget 123 456       # download these tracks again next time
 uyerip failed list
-uyerip failed retry [-q LOW] [-o DIR] [--convert ...] [-m] [--dry-run]
+uyerip failed retry [-q QUALITY] [-o DIR] [--flac] [--mp3 [c:BITRATE|v:QUALITY]] [--dry-run]
 uyerip failed clear [REF...]        # all failures when no reference is given
 ```
 
-`failed retry` downloads every recorded failure again; references that succeed leave the list. Both commands read the SQLite history (`UYERIP_DATABASE__*`); with `UYERIP_DATABASE__ENABLED=false` they are empty.
+`failed retry` downloads every recorded failure again; references that succeed leave the list. It accepts the same conversion options as `download`. Both commands read the SQLite history (`UYERIP_DATABASE__*`); with `UYERIP_DATABASE__ENABLED=false` they are empty.
 
 ### config
 

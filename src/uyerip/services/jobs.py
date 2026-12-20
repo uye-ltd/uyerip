@@ -46,6 +46,10 @@ _CODEC_EXTENSIONS: Final = {
     Codec.OPUS: "opus",
     Codec.VORBIS: "ogg",
 }
+_MP3_CBR_RATES: Final = frozenset(
+    {8, 16, 24, 32, 40, 48, 56, 64, 80, 96, 112, 128, 144, 160, 192, 224, 256, 320}
+)
+_MAX_MP3_VBR_QUALITY: Final = 9
 
 
 class ConversionMode(StrEnum):
@@ -65,10 +69,13 @@ class ConversionOptions:
     sample_rate: int | None = None
     bit_depth: int | None = None
     copy_suffix: str = ""
+    mp3_cbr: bool = False
+    mp3_vbr_quality: int | None = None
 
     def __post_init__(self) -> None:
         if self.lossy_bitrate <= 0:
             raise InvalidInputError(f"lossy_bitrate must be positive, got {self.lossy_bitrate}")
+        self._validate_mp3_encoding()
         if self.sample_rate is not None and self.sample_rate <= 0:
             raise InvalidInputError(f"sample_rate must be positive, got {self.sample_rate}")
         if self.bit_depth not in {None, 16, 24}:
@@ -82,6 +89,17 @@ class ConversionOptions:
                 f"copy_suffix must not contain separators: {self.copy_suffix!r}"
             )
 
+    def _validate_mp3_encoding(self) -> None:
+        quality = self.mp3_vbr_quality
+        if self.mp3_cbr and self.lossy_bitrate not in _MP3_CBR_RATES:
+            raise InvalidInputError(f"Unsupported MP3 CBR bitrate: {self.lossy_bitrate} kbps")
+        if quality is not None and not 0 <= quality <= _MAX_MP3_VBR_QUALITY:
+            raise InvalidInputError(f"MP3 VBR quality must be between 0 and {_MAX_MP3_VBR_QUALITY}")
+        if (self.mp3_cbr or quality is not None) and self.codec is not Codec.MP3:
+            raise InvalidInputError("MP3 encoding options require the MP3 codec")
+        if self.mp3_cbr and quality is not None:
+            raise InvalidInputError("MP3 CBR and VBR cannot be combined")
+
     def to_dict(self) -> dict[str, Any]:
         """Convert to a JSON-compatible dict."""
         return {
@@ -91,6 +109,8 @@ class ConversionOptions:
             "sample_rate": self.sample_rate,
             "bit_depth": self.bit_depth,
             "copy_suffix": self.copy_suffix,
+            "mp3_cbr": self.mp3_cbr,
+            "mp3_vbr_quality": self.mp3_vbr_quality,
         }
 
     @classmethod
@@ -107,6 +127,8 @@ class ConversionOptions:
             sample_rate=reader.optional_integer("sample_rate", base.sample_rate),
             bit_depth=reader.optional_integer("bit_depth", base.bit_depth),
             copy_suffix=reader.text("copy_suffix", base.copy_suffix),
+            mp3_cbr=reader.flag("mp3_cbr", base.mp3_cbr),
+            mp3_vbr_quality=reader.optional_integer("mp3_vbr_quality", base.mp3_vbr_quality),
         )
 
 
@@ -167,10 +189,13 @@ class DownloadOptions:
     artwork: ArtworkOptions = field(default_factory=ArtworkOptions)
     metadata: MetadataOptions = field(default_factory=MetadataOptions)
     artist: ArtistOptions = field(default_factory=ArtistOptions)
+    require_flac: bool = False
 
     def __post_init__(self) -> None:
         if self.max_concurrent < 1:
             raise InvalidInputError(f"max_concurrent must be positive, got {self.max_concurrent}")
+        if self.require_flac and self.quality is not Quality.LOSSLESS:
+            raise InvalidInputError("FLAC requires lossless stream quality")
 
     def to_dict(self) -> dict[str, Any]:
         """Convert to a JSON-compatible dict."""
@@ -190,6 +215,7 @@ class DownloadOptions:
             "artwork": _artwork_to_dict(self.artwork),
             "metadata": _metadata_to_dict(self.metadata),
             "artist": _artist_to_dict(self.artist),
+            "require_flac": self.require_flac,
         }
 
     @classmethod
@@ -213,6 +239,7 @@ class DownloadOptions:
             artwork=_artwork_from(reader, base.artwork),
             metadata=_metadata_from(reader, base.metadata),
             artist=_artist_from(reader, base.artist),
+            require_flac=reader.flag("require_flac", base.require_flac),
         )
 
 

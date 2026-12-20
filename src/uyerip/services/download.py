@@ -299,6 +299,15 @@ class _Run:
         return TrackOutcome(job.ref, job.track.title, status, path=path, source=job.source)
 
     async def _stream(self, job: TrackJob) -> StreamInfo:
+        if self._options.require_flac:
+            try:
+                stream = await self._ports.streams.get_stream(job.track.id, Quality.LOSSLESS)
+            except NotStreamableError as error:
+                raise NotStreamableError(f"FLAC unavailable: {error}") from error
+            if stream.quality is not Quality.LOSSLESS or stream.extension != "flac":
+                raise NotStreamableError("FLAC unavailable: Tidal returned a different format")
+            return stream
+
         reason = f"No stream for track {job.track.id}"
         all_not_ready = True
         for quality in job.quality.fallbacks():

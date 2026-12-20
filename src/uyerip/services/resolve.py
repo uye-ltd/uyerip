@@ -293,6 +293,8 @@ class Resolver:
         composer = None if track_credits is None else ", ".join(track_credits.composers) or None
         quality = _planned_quality(options.quality, track.quality or album.quality)
         album_quality = _planned_quality(options.quality, album.quality)
+        if options.require_flac:
+            quality = album_quality = Quality.LOSSLESS
         placement = TrackPlacement(track, album, quality, album_quality, composer, context)
         directory, stem = track_location(
             self._root, placement, options.naming, self._copy_suffix_reserve()

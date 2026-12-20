@@ -15,13 +15,14 @@ from uyerip.cli.commands import (
 )
 from uyerip.cli.context import AppContext
 from uyerip.cli.errors import ServiceErrorGroup
+from uyerip.cli.options import AudioOutputCommand
 from uyerip.config import load_settings
 from uyerip.runtime import build_runtime
 from uyerip.utils.console import get_console
 from uyerip.utils.output import OutputFormat
 
 app = Typer(cls=ServiceErrorGroup)
-app.command("download")(download)
+app.command("download", cls=AudioOutputCommand)(download)
 app.command("search")(search)
 app.add_typer(auth_app, name="auth")
 app.add_typer(history_app, name="history")

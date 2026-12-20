@@ -131,6 +131,16 @@ def test_failed_retry_uses_the_options_subset(fake: FakeRuntime, tmp_path: Path)
     assert "1 downloaded" in Text.from_ansi(result.stdout).plain
 
 
+def test_failed_retry_audio_outputs(fake: FakeRuntime) -> None:
+    result = runner.invoke(app, ["failed", "retry", "--mp3", "v:2", "--flac"])
+
+    assert result.exit_code == 0, result.output
+    options = fake.last_options()
+    assert options.require_flac
+    assert options.conversion is not None
+    assert options.conversion.mp3_vbr_quality == 2
+
+
 def test_failed_retry_mp3_preset(fake: FakeRuntime) -> None:
     result = runner.invoke(app, ["failed", "retry", "-m", "--keep-original"])
 

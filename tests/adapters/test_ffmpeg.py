@@ -55,6 +55,15 @@ def test_codec_arguments(codec: Codec, expected: list[str], muxer: str) -> None:
     assert args[-3:] == ["-f", muxer, str(DEST)]
 
 
+def test_mp3_vbr_uses_quality_without_bitrate() -> None:
+    options = ConversionOptions(mp3_vbr_quality=2)
+
+    args = build_args("ffmpeg", SRC, DEST, options, SourceFormat())
+
+    assert args[args.index("-q:a") + 1] == "2"
+    assert "-b:a" not in args
+
+
 def test_resampling_only_lowers_rate_and_depth() -> None:
     high = SourceFormat(sample_rate=96000, bit_depth=24)
     low = SourceFormat(sample_rate=44100, bit_depth=16)
@@ -166,6 +175,18 @@ async def test_convert_success_with_mocked_process(tmp_path: Path, fake_ffmpeg: 
     assert src.exists()
     assert spawner.calls[0][0] == fake_ffmpeg
     assert spawner.calls[0][-1] == str(dest)
+
+
+async def test_convert_rejects_silently_changed_cbr(tmp_path: Path, fake_ffmpeg: str) -> None:
+    src, dest = AUDIO_FIXTURES / "silence.flac", tmp_path / "a.mp3.part"
+    spawner = Spawner(FakeProcess(), output=AUDIO_FIXTURES / "silence.mp3")
+
+    with pytest.raises(MediaError, match="does not match 320 kbps CBR"):
+        await FfmpegTranscoder(fake_ffmpeg, spawn=spawner).convert(
+            src, dest, ConversionOptions(mp3_cbr=True)
+        )
+
+    assert not dest.exists()
 
 
 async def test_convert_reports_exit_code_and_stderr_tail(tmp_path: Path, fake_ffmpeg: str) -> None:
@@ -306,6 +327,23 @@ async def test_real_conversion(tmp_path: Path, codec: Codec, suffix: str) -> Non
     assert dest.stat().st_size > 0
     assert mutagen.File(dest) is not None
     assert src.read_bytes() == (AUDIO_FIXTURES / "silence.flac").read_bytes()
+
+
+@requires_ffmpeg
+@pytest.mark.parametrize("bitrate", [256, 320])
+async def test_real_cbr_delivers_requested_bitrate_from_low_rate_source(
+    tmp_path: Path, bitrate: int
+) -> None:
+    if "libmp3lame" not in _encoders():
+        pytest.skip("ffmpeg lacks libmp3lame")
+    src, dest = AUDIO_FIXTURES / "silence.flac", tmp_path / "out.mp3"
+    options = ConversionOptions(lossy_bitrate=bitrate, mp3_cbr=True)
+
+    await FfmpegTranscoder().convert(src, dest, options)
+
+    audio = mutagen.File(dest)
+    assert audio is not None
+    assert audio.info.bitrate == bitrate * 1000
 
 
 @requires_ffmpeg

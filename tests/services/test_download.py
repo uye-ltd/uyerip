@@ -165,6 +165,23 @@ async def test_quality_falls_back(harness: Harness, options: DownloadOptions) ->
     ]
 
 
+async def test_required_flac_fails_only_the_track(
+    harness: Harness, options: DownloadOptions
+) -> None:
+    harness.streams.allowed["1"] = {Quality.HIGH}
+
+    report = await run(harness, replace(options, require_flac=True, conversion=MP3_COPY))
+
+    assert report.outcomes[0].status is OutcomeStatus.FAILED
+    assert report.outcomes[0].reason == "FLAC unavailable: LOSSLESS unavailable for 1"
+    assert harness.streams.calls.count(("1", Quality.LOSSLESS)) == 1
+    assert ("1", Quality.HIGH) not in harness.streams.calls
+    assert report.outcomes[1].status is OutcomeStatus.DOWNLOADED
+    assert report.outcomes[1].path is not None
+    assert report.outcomes[1].path.suffix == ".flac"
+    assert report.outcomes[1].extra_paths[0].suffix == ".mp3"
+
+
 async def test_no_stream_at_any_quality_fails(harness: Harness, options: DownloadOptions) -> None:
     harness.streams.allowed["1"] = set()
 
@@ -736,6 +753,24 @@ async def test_dry_run_uses_the_planned_quality(
         Quality.HIGH,
         tmp_path / ALBUM_DIR / "01. Artist - Song 1.m4a",
     )
+
+
+async def test_dry_run_plans_flac_and_mp3_when_flac_is_required(
+    harness: Harness, options: DownloadOptions
+) -> None:
+    harness.catalog.tracks["1"] = replace(harness.catalog.tracks["1"], quality=Quality.HIGH)
+    harness.catalog.album_tracks["10"][0] = harness.catalog.tracks["1"]
+
+    report = await run(
+        harness, replace(options, dry_run=True, require_flac=True, conversion=MP3_COPY)
+    )
+
+    assert harness.streams.calls == []
+    outcome = report.outcomes[0]
+    assert outcome.quality is Quality.LOSSLESS
+    assert outcome.path is not None
+    assert outcome.path.suffix == ".flac"
+    assert outcome.extra_paths == (outcome.path.with_suffix(".mp3"),)
 
 
 async def test_item_resolved_counts_failed_tracks(

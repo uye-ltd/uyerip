@@ -48,6 +48,8 @@ class OptionOverrides:
     conversion_mode: ConversionMode | None = None
     mp3_preset: bool = False
     dry_run: bool | None = None
+    flac: bool = False
+    mp3: str | None = None
 
 
 def conversion_options(settings: ConversionSettings) -> ConversionOptions:
@@ -157,6 +159,42 @@ def _conversion(
     return base.conversion
 
 
+def _mp3_conversion(
+    settings: ConversionSettings, spec: str, *, keep_original: bool
+) -> ConversionOptions:
+    encoding, _, value = spec.partition(":")
+    if encoding not in {"c", "v"} or not value.isascii() or not value.isdecimal():
+        raise InvalidInputError("MP3 encoding must be c:BITRATE or v:QUALITY")
+    try:
+        number = int(value)
+    except ValueError:
+        raise InvalidInputError("MP3 encoding value is too large") from None
+    return replace(
+        conversion_options(settings),
+        codec=Codec.MP3,
+        mode=ConversionMode.COPY if keep_original else ConversionMode.REPLACE,
+        lossy_bitrate=number if encoding == "c" else MP3_PRESET_BITRATE,
+        mp3_cbr=encoding == "c",
+        mp3_vbr_quality=number if encoding == "v" else None,
+    )
+
+
+def _format_conversion(
+    settings: ConversionSettings, overrides: OptionOverrides
+) -> ConversionOptions | None:
+    if (
+        overrides.mp3_preset
+        or overrides.convert is not None
+        or overrides.conversion_mode is not None
+    ):
+        raise InvalidInputError(
+            "--flac and --mp3 cannot be combined with legacy conversion options"
+        )
+    if overrides.mp3 is None:
+        return None
+    return _mp3_conversion(settings, overrides.mp3, keep_original=overrides.flac)
+
+
 def resolve_options(
     settings: Settings, overrides: OptionOverrides | None = None
 ) -> DownloadOptions:
@@ -168,5 +206,11 @@ def resolve_options(
     changes: dict[str, Any] = {
         name: value for name in _DIRECT_OVERRIDES if (value := getattr(overrides, name)) is not None
     }
-    changes["conversion"] = _conversion(settings, base, overrides)
+    if overrides.flac or overrides.mp3 is not None:
+        changes["conversion"] = _format_conversion(settings.conversion, overrides)
+    else:
+        changes["conversion"] = _conversion(settings, base, overrides)
+    if overrides.flac:
+        changes["quality"] = overrides.quality or Quality.LOSSLESS
+        changes["require_flac"] = True
     return replace(base, **changes)
