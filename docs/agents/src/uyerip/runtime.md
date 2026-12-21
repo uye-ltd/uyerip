@@ -15,7 +15,7 @@
 | `runtime/journal.py` | Record download attempts and reload retained requests |
 | `runtime/control.py` | `SystemClock`, `EventCancelToken`, `new_request_id()` |
 
-- `Runtime` creates the HTTP client (timeouts from `downloads`), and the Tidal adapters lazily, on first use, and closes them in `__aexit__`; the session store (with its file lock) is created in `__init__`. The clock reaches `TidalAuth`, `TidalSessionManager`, and `RetryPolicy`. `auth status` and `logout` need none of them. A client passed to `build_runtime` is used and not closed (tests inject `httpx.MockTransport`).
+- `Runtime` creates the HTTP client (timeouts from `downloads`), and the Tidal adapters lazily, on first use, and closes them in `__aexit__`; the session store (with its file lock) is created in `__init__`. The clock reaches `TidalAuth`, `TidalSessionManager`, and `adapters.transfer.RetryPolicy`. `auth status` and `logout` need none of them. A client passed to `build_runtime` is used and not closed (tests inject `httpx.MockTransport`).
 - Operations: `execute`, `retry_request`, `search`, `history`, `start_login`, `wait_for_login`, `import_desktop`, `auth_status`, `logout`, plus `default_options()`, `options(overrides)`, `new_request(refs, options)`, and `request_from_dict(data)` (missing options take the settings' values; for queue messages).
 - `execute()` records real attempts in the log directory. `retry_request()` rebuilds a retained request with a fresh ID. Each execution gets a fresh library store, so publication probes are cached for that run. `history()` passes a library store to the history use case to scan the download root for embedded ownership tags.
 - An unset CLI override keeps the configured default. `--flac` and `--mp3` select the requested audio outputs.

@@ -210,10 +210,10 @@ uyerip config path                  # config file, .env, session file, log direc
 | 2 | Invalid input, invalid configuration, or a usage error |
 | 3 | Some tracks failed (the others completed) |
 | 4 | Not logged in or the session was rejected |
-| 5 | Tidal API error after retries |
+| 5 | Tidal API request failed or returned an unexpected response |
 | 6 | ffmpeg missing |
 | 7 | An audio file could not be tagged or converted |
-| 8 | A download journal could not be read or written |
+| 8 | A library storage or download journal operation failed |
 | 9 | Tidal refused playback for the session's client |
 | 130 | Cancelled with Ctrl-C |
 
@@ -354,10 +354,10 @@ src/
     │   ├── reporting.py     # Rich progress sink and report rendering
     │   ├── callbacks/       # eager option callbacks (--version, --authors)
     │   └── commands/        # download, search, auth, history, retry, config, completion
-    ├── adapters/            # external systems (Tidal API, files, tagging, ffmpeg)
+    ├── adapters/            # external systems (Tidal API, library and session storage, tagging, ffmpeg)
     │   └── tidal/
     ├── config/              # Settings sections and the TOML source
-    ├── runtime/             # composition root shared by all interfaces: Runtime, options, cancel token
+    ├── runtime/             # composition root shared by all interfaces: Runtime, options, journals, cancel token
     ├── services/            # use cases and ServiceError; no Typer, Rich, or settings
     └── utils/
         ├── console.py       # singleton Rich Console, configured by main

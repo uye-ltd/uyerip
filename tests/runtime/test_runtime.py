@@ -11,8 +11,8 @@ import pytest
 
 from uyerip.config import Settings
 from uyerip.runtime import EventCancelToken, OptionOverrides, Runtime, build_runtime
-from uyerip.runtime.journal import record_attempt
-from uyerip.services.errors import AuthRequiredError, InvalidInputError, JournalError
+from uyerip.runtime.journal import journal_dir, load_attempt, record_attempt
+from uyerip.services.errors import AuthRequiredError, InvalidInputError, JournalError, StorageError
 from uyerip.services.jobs import DownloadRequest, ProgressEvent, TrackFinished
 from uyerip.services.models import (
     AlbumType,
@@ -222,6 +222,19 @@ def test_journal_sanitizes_unrecognized_error_categories(tmp_path: Path) -> None
     assert record["error_kind"] == "UnknownError"
     assert record["reason"] == "Track download failed"
     assert sink.events == [event]
+
+
+def test_journal_preserves_reason_for_already_downloaded_track(tmp_path: Path) -> None:
+    settings = settings_in(tmp_path).log
+    ref = ItemRef(ItemKind.TRACK, "42")
+    request = DownloadRequest("request", (ref,))
+    outcome = TrackOutcome(ref, "Track", OutcomeStatus.SKIPPED, reason="already downloaded")
+
+    with record_attempt(settings, request, NOW, Events()) as journal:
+        journal.emit(TrackFinished(request.request_id, outcome))
+
+    lines = (journal_dir(settings) / "request.jsonl").read_text(encoding="utf-8").splitlines()
+    assert json.loads(lines[1])["reason"] == "already downloaded"
 
 
 async def test_dry_run_never_creates_a_journal(tmp_path: Path) -> None:
@@ -458,3 +471,79 @@ async def test_repeated_request_id_retains_each_attempt_and_retries_latest(tmp_p
 
     assert retry.refs == (ItemRef(ItemKind.ALBUM, "2"),)
     assert retry.options.force is False
+
+
+@pytest.mark.parametrize(
+    ("record_type", "terminator", "header_id"),
+    [
+        ("run_finished", "\n", "request"),
+        ("request", "", "request"),
+        ("request", "\n", "different"),
+    ],
+)
+def test_retry_rejects_invalid_journal_header(
+    tmp_path: Path, record_type: str, terminator: str, header_id: str
+) -> None:
+    settings = settings_in(tmp_path).log
+    directory = journal_dir(settings)
+    directory.mkdir(parents=True)
+    request = DownloadRequest(header_id, (ItemRef(ItemKind.TRACK, "42"),))
+    record = {"type": record_type, "request": request.to_dict()}
+    (directory / "request.jsonl").write_text(json.dumps(record) + terminator, encoding="utf-8")
+    (directory / "request.corrupt.jsonl").write_text("invalid json\n", encoding="utf-8")
+
+    with pytest.raises(StorageError, match="Invalid or unreadable download journal for request"):
+        load_attempt(settings, "request", NOW)
+
+
+@pytest.mark.parametrize("symlink", [False, True])
+def test_retry_requires_retained_journal(tmp_path: Path, symlink: bool) -> None:
+    settings = settings_in(tmp_path).log
+    if symlink:
+        directory = journal_dir(settings)
+        directory.mkdir(parents=True)
+        request = DownloadRequest("request", (ItemRef(ItemKind.TRACK, "42"),))
+        target = tmp_path / "external.jsonl"
+        target.write_text(
+            json.dumps({"type": "request", "request": request.to_dict()}) + "\n",
+            encoding="utf-8",
+        )
+        (directory / "request.jsonl").symlink_to(target)
+
+    with pytest.raises(InvalidInputError, match="No retained download request request"):
+        load_attempt(settings, "request", NOW)
+
+
+def test_journal_cleanup_tolerates_a_file_disappearing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    settings = settings_in(tmp_path).log
+    directory = journal_dir(settings)
+    directory.mkdir(parents=True)
+    previous = directory / "previous.jsonl"
+    previous.touch()
+    original_is_file = Path.is_file
+
+    def remove_after_file_check(path: Path) -> bool:
+        is_file = original_is_file(path)
+        if path == previous:
+            path.unlink()
+        return is_file
+
+    monkeypatch.setattr(Path, "is_file", remove_after_file_check)
+    request = DownloadRequest("request", (ItemRef(ItemKind.TRACK, "42"),))
+
+    with record_attempt(settings, request, NOW, Events()):
+        assert (directory / "request.jsonl").exists()
+
+    assert not previous.exists()
+
+
+def test_retry_reports_unreadable_journal_directory(tmp_path: Path) -> None:
+    settings = settings_in(tmp_path).log
+    directory = journal_dir(settings)
+    directory.parent.mkdir(parents=True)
+    directory.touch()
+
+    with pytest.raises(StorageError, match="Cannot read download journals in"):
+        load_attempt(settings, "request", NOW)
