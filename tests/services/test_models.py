@@ -173,12 +173,14 @@ def test_outcome_round_trip() -> None:
     outcome = TrackOutcome(
         ItemRef(ItemKind.TRACK, "1"),
         "Song",
-        OutcomeStatus.DOWNLOADED,
+        OutcomeStatus.FAILED,
+        reason="Audio processing failed",
         path=Path("/music/a.flac"),
         extra_paths=(Path("/music/a.mp3"),),
         quality=Quality.LOSSLESS,
         source=ItemRef(ItemKind.ALBUM, "9"),
         warnings=("Cover not saved",),
+        error_kind="MediaError",
     )
 
     assert TrackOutcome.from_dict(outcome.to_dict()) == outcome

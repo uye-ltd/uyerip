@@ -114,16 +114,19 @@ def report_table(report: RunReport) -> Table:
     table.add_column("Status")
     table.add_column("Track")
     table.add_column("Quality")
-    table.add_column("Path or reason", overflow="fold")
+    table.add_column("Paths and details", overflow="fold")
     for outcome in report.outcomes:
         style = STATUS_STYLES[outcome.status]
-        detail = outcome.reason if outcome.status is OutcomeStatus.FAILED else outcome.path
-        lines = [escape(str(detail or "")), *(f"[yellow]{escape(w)}[/]" for w in outcome.warnings)]
+        paths = (outcome.path, *outcome.extra_paths)
+        lines = [escape(str(path)) for path in paths if path is not None]
+        if outcome.reason:
+            lines.append(escape(outcome.reason))
+        lines.extend(f"[yellow]{escape(w)}[/]" for w in outcome.warnings)
         table.add_row(
             f"[{style}]{outcome.status.value}[/]",
             escape(outcome.title),
             "" if outcome.quality is None else outcome.quality.value,
-            "\n".join(line for line in lines if line),
+            "\n".join(lines),
         )
     return table
 

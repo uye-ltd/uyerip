@@ -5,13 +5,35 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from datetime import datetime, timedelta
 from pathlib import Path
-from typing import TextIO
+from typing import Final, TextIO
 
 from uyerip.config.settings import LogSettings
 from uyerip.runtime.control import new_request_id
 from uyerip.services.errors import InvalidInputError, JournalError, ServiceError, StorageError
 from uyerip.services.jobs import DownloadRequest, ProgressEvent, RunFinished, TrackFinished
+from uyerip.services.models import OutcomeStatus
 from uyerip.services.ports import ProgressSink
+
+_ERROR_SUMMARIES: Final = {
+    "AssetNotReadyError": "Tidal stream is not ready",
+    "AuthRequiredError": "Tidal authentication is required",
+    "InvalidInputError": "Invalid download input",
+    "MediaError": "Audio processing failed",
+    "NotFoundError": "Tidal item was not found",
+    "NotStreamableError": "No stream is available at the allowed qualities",
+    "OSError": "A file operation failed",
+    "PlaybackDeniedError": "Tidal client is not allowed to play streams",
+    "RunCancelledError": "Download was cancelled",
+    "StorageError": "Local storage operation failed",
+    "TidalApiError": "Tidal request failed",
+    "ToolMissingError": "An external download tool is missing",
+}
+
+
+def _safe_error(kind: str | None, fallback: str) -> tuple[str, str]:
+    if kind is not None and kind in _ERROR_SUMMARIES:
+        return kind, _ERROR_SUMMARIES[kind]
+    return "UnknownError", fallback
 
 
 def journal_dir(settings: LogSettings) -> Path:
@@ -49,6 +71,10 @@ class JournalSink:
         """Save safe outcome fields and forward the progress event."""
         match event:
             case TrackFinished(outcome=outcome):
+                reason = "already downloaded" if outcome.reason == "already downloaded" else None
+                error_kind = None
+                if outcome.status is OutcomeStatus.FAILED:
+                    error_kind, reason = _safe_error(outcome.error_kind, "Track download failed")
                 _write(
                     self._file,
                     {
@@ -56,9 +82,8 @@ class JournalSink:
                         "ref": str(outcome.ref),
                         "source": None if outcome.source is None else str(outcome.source),
                         "status": outcome.status.value,
-                        "reason": "already downloaded"
-                        if outcome.reason == "already downloaded"
-                        else None,
+                        "reason": reason,
+                        "error_kind": error_kind,
                         "path": None if outcome.path is None else str(outcome.path),
                         "extra_paths": [str(path) for path in outcome.extra_paths],
                         "quality": None if outcome.quality is None else outcome.quality.value,
@@ -117,7 +142,8 @@ def record_attempt(
         except JournalError:
             raise
         except ServiceError as error:
-            _write(file, {"type": "run_aborted", "error": type(error).__name__})
+            kind, reason = _safe_error(type(error).__name__, "Download run failed")
+            _write(file, {"type": "run_aborted", "error": kind, "reason": reason})
             raise
 
 

@@ -11,8 +11,9 @@ import pytest
 
 from uyerip.config import Settings
 from uyerip.runtime import EventCancelToken, OptionOverrides, Runtime, build_runtime
+from uyerip.runtime.journal import record_attempt
 from uyerip.services.errors import AuthRequiredError, InvalidInputError, JournalError
-from uyerip.services.jobs import ProgressEvent
+from uyerip.services.jobs import DownloadRequest, ProgressEvent, TrackFinished
 from uyerip.services.models import (
     AlbumType,
     ItemKind,
@@ -21,6 +22,7 @@ from uyerip.services.models import (
     OutcomeStatus,
     Quality,
     TidalSession,
+    TrackOutcome,
 )
 
 FIXTURES = Path(__file__).resolve().parents[1] / "fixtures" / "tidal"
@@ -192,11 +194,33 @@ async def test_execute_records_request_before_network_and_redacts_messages(tmp_p
 
     contents = journal.read_text()
     assert "private-signed-url" not in contents
-    assert [json.loads(line)["type"] for line in contents.splitlines()] == [
+    records = [json.loads(line) for line in contents.splitlines()]
+    assert records[1]["error_kind"] == "NotFoundError"
+    assert records[1]["reason"] == "Tidal item was not found"
+    assert [record["type"] for record in records] == [
         "request",
         "track_finished",
         "run_finished",
     ]
+
+
+def test_journal_sanitizes_unrecognized_error_categories(tmp_path: Path) -> None:
+    ref = ItemRef(ItemKind.TRACK, "42")
+    request = DownloadRequest("request", (ref,))
+    secret = "https://example.test/stream?token=private"
+    outcome = TrackOutcome(ref, "Track", OutcomeStatus.FAILED, reason=secret, error_kind=secret)
+    event = TrackFinished(request.request_id, outcome)
+    sink = Events()
+
+    with record_attempt(settings_in(tmp_path).log, request, NOW, sink) as journal:
+        journal.emit(event)
+
+    contents = (tmp_path / "logs" / "downloads" / "request.jsonl").read_text()
+    record = json.loads(contents.splitlines()[1])
+    assert secret not in contents
+    assert record["error_kind"] == "UnknownError"
+    assert record["reason"] == "Track download failed"
+    assert sink.events == [event]
 
 
 async def test_dry_run_never_creates_a_journal(tmp_path: Path) -> None:

@@ -382,6 +382,7 @@ class TrackOutcome:
     quality: Quality | None = None
     source: ItemRef | None = None
     warnings: tuple[str, ...] = ()
+    error_kind: str | None = None
 
     def to_dict(self) -> dict[str, Any]:
         """Convert to a JSON-compatible dict."""
@@ -396,6 +397,7 @@ class TrackOutcome:
             "quality": None if self.quality is None else self.quality.value,
             "source": None if self.source is None else str(self.source),
             "warnings": list(self.warnings),
+            **({} if self.error_kind is None else {"error_kind": self.error_kind}),
         }
 
     @classmethod
@@ -417,6 +419,7 @@ class TrackOutcome:
             quality=reader.optional_choice("quality", Quality),
             source=None if source is None else ItemRef.parse(source),
             warnings=reader.texts("warnings", ()),
+            error_kind=reader.optional_text("error_kind", None),
         )
 
 
@@ -520,6 +523,9 @@ class MediaIdentity:
     bit_depth: int | None = None
     sample_rate: int | None = None
     isrc: str | None = None
+    layout_key: str | None = None
+    relative_placement: str | None = None
+    legacy_naming: tuple[tuple[str, str], ...] = field(default=(), compare=False)
 
 
 @dataclass(frozen=True, slots=True)

@@ -2,6 +2,7 @@ import asyncio
 import json
 import os
 import signal
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -50,14 +51,21 @@ def test_download_json_prints_the_report_on_stdout(fake: FakeRuntime) -> None:
 def test_download_partial_failure_exits_3_after_printing_the_report(fake: FakeRuntime) -> None:
     fake.report = make_report(
         outcome(),
-        outcome(OutcomeStatus.FAILED, "2", "Broken", "no stream"),
+        replace(
+            outcome(OutcomeStatus.FAILED, "2", "Broken", "no stream"),
+            path=Path("/music/2.flac"),
+            extra_paths=(Path("/music/2.mp3"),),
+        ),
         outcome(OutcomeStatus.SKIPPED, "3"),
     )
 
     result = runner.invoke(app, ["download", "album:1"])
 
     assert result.exit_code == 3
-    assert "no stream" in plain(result.stdout)
+    output = plain(result.stdout)
+    assert "no stream" in output
+    assert "/music/2.flac" in output
+    assert "/music/2.mp3" in output
     assert "1 downloaded, 1 skipped, 1 failed" in plain(result.stdout)
     assert "1 of 3 items failed" in result.stderr
 

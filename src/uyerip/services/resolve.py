@@ -82,7 +82,10 @@ def _album_rank(album: Album) -> tuple[int, int, str]:
 def failed_outcome(ref: ItemRef, title: str, error: BaseException, source: ItemRef) -> TrackOutcome:
     """Failed outcome with the error message as the reason."""
     reason = str(error) or type(error).__name__
-    return TrackOutcome(ref, title, OutcomeStatus.FAILED, reason=reason, source=source)
+    kind = "OSError" if isinstance(error, OSError) else type(error).__name__
+    return TrackOutcome(
+        ref, title, OutcomeStatus.FAILED, reason=reason, source=source, error_kind=kind
+    )
 
 
 class Resolver:

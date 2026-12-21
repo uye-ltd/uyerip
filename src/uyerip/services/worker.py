@@ -6,6 +6,7 @@ from uyerip.services.concurrency import until_cancelled
 from uyerip.services.errors import (
     AuthRequiredError,
     InvalidInputError,
+    JournalError,
     NotFoundError,
     NotStreamableError,
     RunCancelledError,
@@ -17,7 +18,13 @@ from uyerip.services.models import OutcomeStatus, RunReport, TrackOutcome
 from uyerip.services.ports import CancelToken, Clock, JobHandle, JobSource, ReportSink
 
 # Errors that another attempt, possibly on another worker, may not meet again.
-TRANSIENT_ERRORS: Final = (TidalApiError, AuthRequiredError, ToolMissingError, OSError)
+TRANSIENT_ERRORS: Final = (
+    TidalApiError,
+    AuthRequiredError,
+    ToolMissingError,
+    JournalError,
+    OSError,
+)
 
 # Errors that retrying the same request cannot fix.
 REQUEST_ERRORS: Final = (InvalidInputError, NotFoundError, NotStreamableError)
@@ -103,7 +110,14 @@ async def _report_failure(
         return
     now = clock.now()
     outcomes = tuple(
-        TrackOutcome(ref, str(ref), OutcomeStatus.FAILED, reason=str(error), source=ref)
+        TrackOutcome(
+            ref,
+            str(ref),
+            OutcomeStatus.FAILED,
+            reason=str(error),
+            source=ref,
+            error_kind=type(error).__name__,
+        )
         for ref in request.refs
     )
     await reports.publish(RunReport(request.request_id, outcomes, now, now))
