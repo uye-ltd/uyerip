@@ -36,6 +36,8 @@ from uyerip.services.ports import Catalog
 # Errors that fail one reference or track; any other error aborts the run.
 ITEM_ERRORS: Final = (NotFoundError, NotStreamableError, TidalApiError)
 
+PLAYLIST_CHUNK: Final = 50
+
 # Turns a stem into a path, so collisions ignore the extension that the stream decides later.
 _STEM_MARK: Final = ".track"
 
@@ -139,11 +141,16 @@ class Resolver:
                 yield await self._album(ref.id, ref)
             case ItemKind.PLAYLIST:
                 playlist = await catalog.get_playlist(ref.id)
-                yield await self._playlist(playlist, await catalog.get_playlist_tracks(ref.id), ref)
+                tracks = await catalog.get_playlist_tracks(ref.id)
+                async for item in self._playlist(playlist, tracks, ref):
+                    yield item
             case _:
                 mix = await catalog.get_mix(ref.id)
                 tracks = await catalog.get_mix_tracks(ref.id)
-                yield await self._playlist(Playlist(mix.id, mix.title), tracks, ref, kind=ref.kind)
+                async for item in self._playlist(
+                    Playlist(mix.id, mix.title), tracks, ref, kind=ref.kind
+                ):
+                    yield item
 
     async def _artist(self, ref: ItemRef) -> AsyncIterator[ResolvedItem]:
         options = self._options.artist
@@ -167,11 +174,15 @@ class Resolver:
                 case _:
                     playlist_ref = ItemRef(ItemKind.PLAYLIST, entry.id)
                     work = self._favorite_playlist(entry, ref)
-                    yield await _guarded(playlist_ref, entry.title, ref, work)
+                    async for item in _guarded_items(playlist_ref, entry.title, ref, work):
+                        yield item
 
-    async def _favorite_playlist(self, playlist: Playlist, source: ItemRef) -> ResolvedItem:
+    async def _favorite_playlist(
+        self, playlist: Playlist, source: ItemRef
+    ) -> AsyncIterator[ResolvedItem]:
         tracks = await self._catalog.get_playlist_tracks(playlist.id)
-        return await self._playlist(playlist, tracks, source)
+        async for item in self._playlist(playlist, tracks, source):
+            yield item
 
     async def _track(self, track: Track, source: ItemRef) -> ResolvedItem:
         album = await self._album_of(track.album.id)
@@ -204,8 +215,23 @@ class Resolver:
         tracks: Sequence[Track],
         source: ItemRef,
         kind: ItemKind = ItemKind.PLAYLIST,
-    ) -> ResolvedItem:
+    ) -> AsyncIterator[ResolvedItem]:
         playlist = replace(playlist, tracks_count=len(tracks))
+        ref = ItemRef(kind, playlist.id)
+        if not tracks:
+            yield ResolvedItem(ref, playlist.title)
+        for offset in range(0, len(tracks), PLAYLIST_CHUNK):
+            chunk = tracks[offset : offset + PLAYLIST_CHUNK]
+            yield await self._playlist_chunk(playlist, ref, chunk, source, offset)
+
+    async def _playlist_chunk(
+        self,
+        playlist: Playlist,
+        ref: ItemRef,
+        tracks: Sequence[Track],
+        source: ItemRef,
+        offset: int,
+    ) -> ResolvedItem:
         album_ids = list(dict.fromkeys(track.album.id for track in tracks))
         fetched_albums, fetched_credits = await asyncio.gather(
             gather_all(map(self._album_or_error, album_ids)),
@@ -214,10 +240,9 @@ class Resolver:
         albums = dict(zip(album_ids, fetched_albums, strict=True))
         credits_of = dict(zip(album_ids, fetched_credits, strict=True))
 
-        ref = ItemRef(kind, playlist.id)
         entries: list[TrackJob] = []
         failed: list[TrackOutcome] = []
-        for position, track in enumerate(tracks, start=1):
+        for position, track in enumerate(tracks, start=offset + 1):
             album = albums[track.album.id]
             if isinstance(album, Exception):
                 failed.append(failed_outcome(track.ref, track.title, album, source))
@@ -362,6 +387,16 @@ async def _guarded(
         return await work
     except ITEM_ERRORS as error:
         return _failed_item(ref, title, error, source)
+
+
+async def _guarded_items(
+    ref: ItemRef, title: str, source: ItemRef, items: AsyncIterator[ResolvedItem]
+) -> AsyncIterator[ResolvedItem]:
+    try:
+        async for item in items:
+            yield item
+    except ITEM_ERRORS as error:
+        yield _failed_item(ref, title, error, source)
 
 
 def _failed_item(ref: ItemRef, title: str, error: Exception, source: ItemRef) -> ResolvedItem:

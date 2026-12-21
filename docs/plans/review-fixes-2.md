@@ -53,7 +53,7 @@ Copy this file to `docs/plans/review-fixes-2.md` and work from it there.
 | 2 | Worker isolates transport errors: B4 | sonnet | done |
 | 3 | `downloads.verify_existing` setting: P1 | sonnet | done |
 | 4 | Internal names in the adapter, batched history reads: A1, P2 | sonnet | done |
-| 5 | Incremental playlist resolution: P3 | opus | pending |
+| 5 | Incremental playlist resolution: P3 | opus | done |
 | 6 | `SinglesNumbering`, number-prefix helper, ffmpeg in CI: A2, A3, T1 | haiku | pending |
 
 ### Stage 1 — session and auth
@@ -195,3 +195,11 @@ Copy this file to `docs/plans/review-fixes-2.md` and work from it there.
 - History reads ownership tags in one worker-thread call. The adapter returns results in path order, and history preserves sorting, limits, and the conversion of `OSError` to `StorageError`.
 - Two regression tests failed before implementation. All 137 focused tests passed afterward. `uv run poe check` passed all 825 tests with 97.95% coverage. `uv run --group docs properdocs build --strict` passed.
 - The real `uyerip -f json history list` exited 0 and returned five entries from the Stage 3 library, with logs directed to a temporary directory. No deviations from the stage requirements.
+
+### 2026-12-21 — Stage 5
+
+- Playlists, mixes, and favorite playlists yield jobs in batches of 50. Each batch keeps the original title and reference, with global positions and the full playlist length in job context. Metadata caches deduplicate album and credit requests across batches. Empty lists still emit a zero-track item, and favorite playlist errors still allow later favorites to resolve.
+- Rich adds each item's count to its progress total. The journal and other production consumers require no changes. The run schedules ordinary placements as each batch arrives and retains global release-date ordering for numbered placements.
+- Before implementation, the gated 120-track run emitted no `TrackStarted` while the second batch's album was blocked, and the album-error regression saw one 120-track event. The compatibility checks captured all successful paths, position gaps after failures, and tags with renumbering enabled and disabled. All 105 focused tests passed after implementation, including cross-batch and repeated-reference deduplication.
+- `uv run poe check` passed all 829 tests with 97.91% coverage. `uv run --group docs properdocs build --strict` passed.
+- A live CLI dry run of the public TIDAL Top 100 Polska playlist exited 0 with 100 tracks planned and no downloads or failures. The initial PTY did not draw Rich progress, so a second run forced terminal rendering and traced events. It displayed progress at the first 50-track event while album and credit requests were still completing. Both runs used isolated output and log directories.

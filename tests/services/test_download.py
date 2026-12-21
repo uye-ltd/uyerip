@@ -52,6 +52,7 @@ from uyerip.services.jobs import (
 )
 from uyerip.services.local import LocalLibrary
 from uyerip.services.models import (
+    Album,
     AlbumType,
     ItemKind,
     ItemRef,
@@ -632,6 +633,84 @@ def _playlist_setup(harness: Harness) -> None:
     playlist = Playlist(PLAYLIST_ID, "Mix Tape", owner="me", tracks_count=99)
     tracks = [harness.catalog.tracks["61"], album_tracks[1], album_tracks[0]]
     harness.catalog.playlists[PLAYLIST_ID] = (playlist, tracks)
+
+
+def _large_playlist(harness: Harness) -> None:
+    first = harness.catalog.albums["10"]
+    second = make_album("60", "Other")
+    tracks = [make_track(str(i), second if 51 <= i <= 100 else first, i) for i in range(1, 121)]
+    harness.catalog.add_album(first, tracks[:50] + tracks[100:])
+    harness.catalog.add_album(second, tracks[50:100])
+    harness.catalog.playlists[PLAYLIST_ID] = (Playlist(PLAYLIST_ID, "Large"), tracks)
+
+
+async def test_large_playlist_starts_before_next_chunk(
+    harness: Harness, options: DownloadOptions, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _large_playlist(harness)
+    entered, release, started = asyncio.Event(), asyncio.Event(), asyncio.Event()
+    get_album = harness.catalog.get_album
+    emit = harness.sink.emit
+
+    async def gated_album(album_id: str) -> Album:
+        if album_id == "60":
+            entered.set()
+            await release.wait()
+        return await get_album(album_id)
+
+    def signal_start(event: ProgressEvent) -> None:
+        emit(event)
+        if isinstance(event, TrackStarted):
+            started.set()
+
+    monkeypatch.setattr(harness.catalog, "get_album", gated_album)
+    monkeypatch.setattr(harness.sink, "emit", signal_start)
+    task = asyncio.create_task(run(harness, options, PLAYLIST_REF, PLAYLIST_REF))
+    try:
+        await asyncio.wait_for(entered.wait(), 5)
+        await asyncio.wait_for(started.wait(), 5)
+    finally:
+        release.set()
+        report = await task
+
+    assert report.downloaded == 120
+    assert [event.track_count for event in harness.sink.of(ItemResolved)] == [50, 50, 20, 0, 0, 0]
+    assert harness.catalog.calls["get_album:10"] == 1
+    assert harness.catalog.calls["get_album_credits:10"] == 1
+
+
+@pytest.mark.parametrize("renumber", [False, True])
+async def test_large_playlist_paths_and_positions(
+    harness: Harness, options: DownloadOptions, tmp_path: Path, renumber: bool
+) -> None:
+    _large_playlist(harness)
+    harness.streams.allowed["50"] = set()
+
+    report = await run(harness, replace(options, renumber=renumber), PLAYLIST_REF)
+
+    assert report.failed == 1
+    for i in range(1, 121):
+        if i == 50:
+            continue
+        assert report.outcomes[i - 1].path == tmp_path / "Large" / f"{i:02}. Artist - Song {i}.flac"
+        job = harness.tagger.written[str(i), ".flac"].job
+        assert (job.tag_tracknumber, job.tag_tracktotal) == (i, 120 if renumber else 2)
+        assert job.playlist is not None
+        assert (job.playlist.position, job.playlist.playlist.tracks_count) == (i, 120)
+
+
+async def test_large_playlist_album_failure_is_local(
+    harness: Harness, options: DownloadOptions
+) -> None:
+    _large_playlist(harness)
+    harness.catalog.errors["get_album:60"] = NotFoundError("gone")
+
+    report = await run(harness, replace(options, dry_run=True), PLAYLIST_REF)
+
+    assert {
+        outcome.ref.id for outcome in report.outcomes if outcome.status is OutcomeStatus.FAILED
+    } == {str(i) for i in range(51, 101)}
+    assert [event.track_count for event in harness.sink.of(ItemResolved)] == [50, 50, 20]
 
 
 async def test_playlist_folder_layout(
