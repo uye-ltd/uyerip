@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pytest
 
-from uyerip.adapters.tidal.http import RetryPolicy
+from uyerip.adapters.transfer import RetryPolicy
 from uyerip.services.models import (
     Album,
     AlbumRef,

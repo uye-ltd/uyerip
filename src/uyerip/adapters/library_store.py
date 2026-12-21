@@ -1,26 +1,22 @@
 import asyncio
 import ctypes
 import errno
-import fcntl
 import json
 import os
-import re
 import stat
 import sys
-from collections.abc import AsyncIterator, Callable
+from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
-from datetime import date
 from pathlib import Path
 from tempfile import NamedTemporaryFile
-from typing import Final, NamedTuple
+from typing import Final
 from uuid import uuid4
 
+from uyerip.adapters.files import file_lock, run_file_mutation
 from uyerip.services.errors import StorageError
-from uyerip.services.models import AlbumType, MediaIdentity
+from uyerip.services.models import MediaIdentity
+from uyerip.services.numbering import FileIdentity, IdentityReader
 
-type IdentityReader = Callable[[Path], MediaIdentity | None]
-
-NUMBER: Final = re.compile(r"^(\d+)(?=\D)")
 _JOURNAL: Final = ".uyerip-renumber.json"
 _LOCK: Final = ".uyerip.lock"
 _FORCE_JOURNAL: Final = ".uyerip-replace.json"
@@ -31,19 +27,7 @@ _AT_FDCWD: Final = -100
 _LINK_UNSUPPORTED: Final = {errno.ENOSYS, errno.ENOTSUP, errno.EPERM, errno.EXDEV, errno.EMLINK}
 
 
-class FileIdentity(NamedTuple):
-    """Fingerprint a directory entry without following symbolic links."""
-
-    device: int
-    inode: int
-    mode: int
-    size: int
-    modified: int
-
-    @property
-    def regular(self) -> bool:
-        """Check whether the entry is a regular file."""
-        return stat.S_ISREG(self.mode)
+_libc = ctypes.CDLL(None, use_errno=True)
 
 
 def _fingerprint(info: os.stat_result) -> FileIdentity:
@@ -69,82 +53,6 @@ def entries(directory: Path) -> tuple[Path, ...]:
             key=lambda path: path.name.casefold(),
         )
     )
-
-
-def _open_lock(directory: Path, root: Path) -> int:
-    if not directory.resolve().is_relative_to(root.resolve()):
-        raise StorageError(f"Output directory escapes download root: {directory}")
-    directory.mkdir(parents=True, exist_ok=True)
-    return os.open(directory / _LOCK, os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
-
-
-@asynccontextmanager
-async def lock_folder(directory: Path, root: Path) -> AsyncIterator[None]:
-    """Hold an exclusive folder lock across processes and coroutines."""
-    fd = _open_lock(directory, root)
-    try:
-        while True:
-            try:
-                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-            except BlockingIOError:
-                await asyncio.sleep(0.05)
-            else:
-                break
-        yield
-    finally:
-        os.close(fd)
-
-
-def numbered_paths(directory: Path) -> tuple[tuple[int, Path], ...]:
-    """Find all visible names with numeric prefixes, including unmanaged names."""
-    return tuple(
-        (int(match[0]), path)
-        for path in entries(directory)
-        if (match := NUMBER.match(path.name)) is not None
-    )
-
-
-def renames(
-    directory: Path, read: IdentityReader, planned: dict[Path, MediaIdentity] | None = None
-) -> dict[Path, Path]:
-    """Compute chronological names using only verified ownership metadata."""
-    reserved: set[int] = set()
-    groups: dict[str, list[tuple[int, Path, MediaIdentity]]] = {}
-    candidates = {
-        path: int(match[0])
-        for path in [*entries(directory), *(planned or {})]
-        if (match := NUMBER.match(path.name)) is not None
-    }
-    for path, number in candidates.items():
-        identity = None if path.is_symlink() else read(path)
-        if (
-            identity is None
-            or not identity.numbered
-            or identity.release_type is not AlbumType.SINGLE
-        ):
-            reserved.add(number)
-        else:
-            groups.setdefault(identity.track_id, []).append((number, path, identity))
-    ordered = sorted(
-        groups.values(),
-        key=lambda group: (
-            min(identity.release_date or date.max for _, _, identity in group),
-            min(number for number, _, _ in group),
-            group[0][2].track_id,
-        ),
-    )
-    number = 0
-    moves = {}
-    for group in ordered:
-        number += 1
-        while number in reserved:
-            number += 1
-        for previous, path, _ in group:
-            if previous != number:
-                prefix = str(number).zfill(len(path.name) - len(path.name.lstrip("0123456789")))
-                target = path.with_name(prefix + path.name.lstrip("0123456789"))
-                moves[path] = target
-    return moves
 
 
 def _sync_directory(directory: Path) -> None:
@@ -173,14 +81,13 @@ def _present(path: Path) -> bool:
 
 
 def _exclusive_rename(source: Path, target: Path) -> None:
-    library = ctypes.CDLL(None, use_errno=True)
     old, new = os.fsencode(source), os.fsencode(target)
     result = -1
     ctypes.set_errno(errno.ENOTSUP)
-    if sys.platform == "darwin" and hasattr(library, "renamex_np"):
-        result = library.renamex_np(old, new, _RENAME_EXCL)
-    elif sys.platform == "linux" and hasattr(library, "renameat2"):
-        result = library.renameat2(_AT_FDCWD, old, _AT_FDCWD, new, _RENAME_NOREPLACE)
+    if sys.platform == "darwin" and hasattr(_libc, "renamex_np"):
+        result = _libc.renamex_np(old, new, _RENAME_EXCL)
+    elif sys.platform == "linux" and hasattr(_libc, "renameat2"):
+        result = _libc.renameat2(_AT_FDCWD, old, _AT_FDCWD, new, _RENAME_NOREPLACE)
     if result:
         code = ctypes.get_errno()
         raise OSError(code, os.strerror(code), str(target))
@@ -438,3 +345,87 @@ def apply_renames(directory: Path, moves: dict[Path, Path]) -> None:
         rows.append((old.name, f".uyerip-move-{uuid4().hex}", new.name, identity.inode))
     _write_journal(directory, {"phase": "stage", "moves": rows})
     recover(directory)
+
+
+def _walk_files(root: Path) -> tuple[Path, ...]:
+    return tuple(
+        path
+        for directory, _, filenames in root.walk()
+        for name in sorted(filenames, key=str.casefold)
+        if not (path := directory / name).is_symlink() and path.is_file()
+    )
+
+
+def _prepare_folder(directory: Path, root: Path) -> None:
+    if not directory.resolve().is_relative_to(root.resolve()):
+        raise StorageError(f"Output directory escapes download root: {directory}")
+    directory.mkdir(parents=True, exist_ok=True)
+
+
+class FileLibraryStore:
+    """Store staged audio and recoverable transactions on the local filesystem."""
+
+    def __init__(self, read: IdentityReader) -> None:
+        self._read = read
+        self._supported: set[tuple[Path, bool]] = set()
+
+    @asynccontextmanager
+    async def lock_folder(self, directory: Path, root: Path) -> AsyncIterator[None]:
+        """Hold an exclusive folder lock across processes and coroutines."""
+        await asyncio.to_thread(_prepare_folder, directory, root)
+        async with file_lock(directory / _LOCK):
+            yield
+
+    async def walk_files(self, root: Path) -> tuple[Path, ...]:
+        """List regular files without following symbolic links."""
+        return await asyncio.to_thread(_walk_files, root)
+
+    async def read_identity(self, path: Path) -> MediaIdentity | None:
+        """Read ownership metadata from a file."""
+        return await asyncio.to_thread(self._read_owned, path)
+
+    def _read_owned(self, path: Path) -> MediaIdentity | None:
+        return None if path.is_symlink() else self._read(path)
+
+    async def ensure_publish_supported(self, directory: Path, *, replacement: bool = False) -> None:
+        """Probe publication support once per locked directory and operation."""
+        key = directory, replacement
+        if key not in self._supported:
+            await run_file_mutation(ensure_publish_supported, directory, replacement=replacement)
+            self._supported.add(key)
+
+    async def entries(self, directory: Path) -> tuple[Path, ...]:
+        """List visible directory entries."""
+        return await asyncio.to_thread(entries, directory)
+
+    async def file_identity(self, path: Path) -> FileIdentity | None:
+        """Read a directory entry fingerprint."""
+        return await asyncio.to_thread(file_identity, path)
+
+    async def recovery_pending(self, directory: Path) -> bool:
+        """Check for interrupted work."""
+        return await asyncio.to_thread(recovery_pending, directory)
+
+    async def numbering_pending(self, directory: Path) -> bool:
+        """Check for published files pending renumbering."""
+        return await asyncio.to_thread(numbering_pending, directory)
+
+    async def recover(self, directory: Path) -> None:
+        """Recover interrupted work."""
+        await run_file_mutation(recover, directory)
+
+    async def clear_numbering(self, directory: Path) -> None:
+        """Clear completed numbering records."""
+        await run_file_mutation(clear_numbering, directory)
+
+    async def mark_numbering(self, path: Path, part: Path) -> None:
+        """Record an impending numbered publication."""
+        await run_file_mutation(mark_numbering, path, part)
+
+    async def publish(self, part: Path, target: Path, expected: FileIdentity | None = None) -> None:
+        """Publish a staged file under the folder lock."""
+        await run_file_mutation(publish, part, target, expected)
+
+    async def apply_renames(self, directory: Path, moves: dict[Path, Path]) -> None:
+        """Apply a recoverable rename transaction."""
+        await run_file_mutation(apply_renames, directory, moves)

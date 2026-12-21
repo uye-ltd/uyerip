@@ -7,7 +7,7 @@ from typer.testing import CliRunner
 
 from tests.cli.conftest import NOW, FakeRuntime, make_report, outcome
 from uyerip.cli.app import app
-from uyerip.runtime.runtime import HistoryEntry
+from uyerip.services.history import HistoryEntry
 from uyerip.services.models import AlbumType, MediaIdentity, MediaRole, OutcomeStatus, Quality
 
 runner = CliRunner()

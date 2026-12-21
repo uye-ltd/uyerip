@@ -14,7 +14,7 @@ from tests.services.fakes import (
     make_album,
     make_track,
 )
-from uyerip.services import library
+from uyerip.adapters import library_store
 from uyerip.services.download import (
     PROGRESS_STEP_BYTES,
     conversion_target,
@@ -1131,7 +1131,7 @@ async def test_renumber_failure_uses_ref_that_produced_folder(
     def fail(_directory: Path, _moves: dict[Path, Path]) -> None:
         raise StorageError("rename denied")
 
-    monkeypatch.setattr(library, "apply_renames", fail)
+    monkeypatch.setattr(library_store, "apply_renames", fail)
     report = await run(harness, replace(options, layout=layout), ALBUM_REF, single_ref)
 
     [failure] = [outcome for outcome in report.outcomes if outcome.status is OutcomeStatus.FAILED]

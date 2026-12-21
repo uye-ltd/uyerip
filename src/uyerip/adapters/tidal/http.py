@@ -1,15 +1,12 @@
-import asyncio
-import random
-from collections.abc import Callable, Mapping
-from dataclasses import dataclass
-from datetime import UTC, datetime
+from collections.abc import Mapping
 from email.utils import parsedate_to_datetime
 from typing import Final, Protocol
 
 import httpx
 
-from uyerip.adapters.tidal.limiter import Sleep, TokenBucket
+from uyerip.adapters.tidal.limiter import TokenBucket
 from uyerip.adapters.tidal.schemas import ApiError
+from uyerip.adapters.transfer import RetryPolicy
 from uyerip.services.errors import (
     LOGIN_HINT,
     AssetNotReadyError,
@@ -32,7 +29,6 @@ _TOKEN_SUB_STATUSES: Final = range(11000, 12000)
 _ASSET_NOT_READY: Final = 4005
 
 type Params = Mapping[str, str | int]
-type Now = Callable[[], datetime]
 
 log = get_logger()
 
@@ -41,28 +37,6 @@ def build_client(*, connect_timeout: float, read_timeout: float) -> httpx.AsyncC
     """Create the shared HTTP client with connect and read timeouts."""
     timeout = httpx.Timeout(read_timeout, connect=connect_timeout)
     return httpx.AsyncClient(timeout=timeout, follow_redirects=True)
-
-
-def utcnow() -> datetime:
-    """Return the current UTC time; the default clock of the Tidal adapters."""
-    return datetime.now(UTC)
-
-
-@dataclass(frozen=True, slots=True)
-class RetryPolicy:
-    """Retry limits and the injectable sleep, jitter, and clock."""
-
-    max_retries: int = 5
-    base_delay: float = 1.0
-    max_delay: float = 60.0
-    sleep: Sleep = asyncio.sleep
-    jitter: Callable[[], float] = random.random
-    now: Now = utcnow
-
-    def delay(self, attempt: int) -> float:
-        """Exponential delay for a zero-based attempt, capped, with jitter of a factor 0.5 to 1."""
-        delay = min(self.max_delay, self.base_delay * 2.0**attempt)
-        return delay * (0.5 + self.jitter() / 2)
 
 
 class TidalHttp:

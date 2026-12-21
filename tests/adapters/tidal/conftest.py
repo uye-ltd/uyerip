@@ -7,7 +7,8 @@ from typing import Any
 import httpx
 import pytest
 
-from uyerip.adapters.tidal.http import RetryPolicy, TidalApi, TidalHttp
+from uyerip.adapters.tidal.http import TidalApi, TidalHttp
+from uyerip.adapters.transfer import RetryPolicy
 from uyerip.services.models import TidalSession
 
 type Handler = Callable[[httpx.Request], httpx.Response]

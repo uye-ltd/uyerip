@@ -1,5 +1,7 @@
 import asyncio
 import dataclasses
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from datetime import UTC, datetime, timedelta
 
 import pytest
@@ -58,15 +60,17 @@ class RecordingLock:
     def __init__(self) -> None:
         self.events: list[str] = []
 
-    def acquire(self) -> None:
+    @asynccontextmanager
+    async def hold(self) -> AsyncIterator[None]:
         self.events.append("acquire")
-
-    def release(self) -> None:
-        self.events.append("release")
+        try:
+            yield
+        finally:
+            self.events.append("release")
 
 
 def manager(store: MemoryStore, auth: CountingAuth, lock: RecordingLock) -> TidalSessionManager:
-    return TidalSessionManager(store, auth, lambda: lock, now=lambda: NOW)
+    return TidalSessionManager(store, auth, lock.hold, now=lambda: NOW)
 
 
 async def test_fresh_session_is_loaded_once() -> None:

@@ -6,8 +6,8 @@ import pytest
 
 from uyerip.config import ConsoleSettings, Settings
 from uyerip.runtime import Runtime
-from uyerip.runtime.runtime import HistoryEntry
 from uyerip.services.auth import AuthStatus
+from uyerip.services.history import HistoryEntry
 from uyerip.services.jobs import DownloadOptions, DownloadRequest
 from uyerip.services.models import (
     DeviceLogin,

@@ -9,7 +9,7 @@ from uyerip.cli.context import AppContext, get_app_context
 from uyerip.cli.execution import run_command
 from uyerip.cli.options import OutputDirOption
 from uyerip.runtime import Runtime
-from uyerip.runtime.runtime import HistoryEntry
+from uyerip.services.history import HistoryEntry
 from uyerip.services.ports import CancelToken
 from uyerip.utils.output import render_output
 

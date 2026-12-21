@@ -1,8 +1,9 @@
 import asyncio
 import time
-from collections.abc import Awaitable, Callable
+from collections.abc import Callable
 
-type Sleep = Callable[[float], Awaitable[None]]
+from uyerip.adapters.transfer import Sleep
+
 type MonotonicClock = Callable[[], float]
 
 

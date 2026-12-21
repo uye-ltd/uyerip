@@ -1,4 +1,5 @@
 from collections.abc import AsyncIterator, Awaitable, Callable, Mapping, Sequence
+from contextlib import AbstractAsyncContextManager
 from datetime import datetime
 from pathlib import Path
 from typing import Protocol
@@ -11,6 +12,7 @@ from uyerip.services.models import (
     FavoritesKind,
     ItemKind,
     Lyrics,
+    MediaIdentity,
     Mix,
     Playlist,
     Quality,
@@ -21,6 +23,7 @@ from uyerip.services.models import (
     Track,
     TrackTags,
 )
+from uyerip.services.numbering import FileIdentity
 
 type ByteProgress = Callable[[int, int | None], None]
 
@@ -202,3 +205,59 @@ class ReportSink(Protocol):
 
     async def publish(self, report: RunReport) -> None:
         """Publish one report."""
+
+
+class LibraryStore(Protocol):
+    """Provide filesystem access and recoverable publication for use cases."""
+
+    def lock_folder(self, directory: Path, root: Path) -> AbstractAsyncContextManager[None]:
+        """Hold the exclusive output folder lock."""
+        ...
+
+    async def walk_files(self, root: Path) -> tuple[Path, ...]:
+        """List regular files without following symbolic links."""
+        ...
+
+    async def read_identity(self, path: Path) -> MediaIdentity | None:
+        """Read ownership metadata from a file."""
+        ...
+
+    async def ensure_publish_supported(self, directory: Path, *, replacement: bool = False) -> None:
+        """Check support for publishing to the locked directory."""
+        ...
+
+    async def entries(self, directory: Path) -> tuple[Path, ...]:
+        """List visible directory entries."""
+        ...
+
+    async def file_identity(self, path: Path) -> FileIdentity | None:
+        """Read a directory entry fingerprint."""
+        ...
+
+    async def recovery_pending(self, directory: Path) -> bool:
+        """Check for interrupted work."""
+        ...
+
+    async def numbering_pending(self, directory: Path) -> bool:
+        """Check for published files pending renumbering."""
+        ...
+
+    async def recover(self, directory: Path) -> None:
+        """Recover interrupted work."""
+        ...
+
+    async def clear_numbering(self, directory: Path) -> None:
+        """Clear completed numbering records."""
+        ...
+
+    async def mark_numbering(self, path: Path, part: Path) -> None:
+        """Record an impending numbered publication."""
+        ...
+
+    async def publish(self, part: Path, target: Path, expected: FileIdentity | None = None) -> None:
+        """Publish a staged file under the folder lock."""
+        ...
+
+    async def apply_renames(self, directory: Path, moves: dict[Path, Path]) -> None:
+        """Apply a recoverable rename transaction."""
+        ...

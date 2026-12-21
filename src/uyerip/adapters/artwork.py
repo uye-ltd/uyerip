@@ -4,8 +4,7 @@ from typing import Final
 import httpx
 
 from uyerip.adapters.files import atomic_write_bytes
-from uyerip.adapters.tidal.http import RetryPolicy
-from uyerip.adapters.transfer import check_status, retry_transient
+from uyerip.adapters.transfer import RetryPolicy, check_status, retry_transient
 from uyerip.services.errors import InvalidInputError
 from uyerip.services.jobs import ARTWORK_SIZES
 from uyerip.services.models import UUID_PATTERN

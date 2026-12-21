@@ -4,8 +4,7 @@ import httpx
 
 from uyerip.adapters.files import remove_file
 from uyerip.adapters.tidal.crypto import StreamDecryptor, make_decryptor
-from uyerip.adapters.tidal.http import RetryPolicy
-from uyerip.adapters.transfer import TransientError, check_status, retry_transient
+from uyerip.adapters.transfer import RetryPolicy, TransientError, check_status, retry_transient
 from uyerip.services.models import StreamInfo
 from uyerip.services.ports import ByteProgress
 

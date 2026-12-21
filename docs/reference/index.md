@@ -34,11 +34,13 @@ The pages below are generated from public objects in `src/uyerip/`.
 | `uyerip.services.resolve` | Turn references into track jobs |
 | `uyerip.services.download` | Download a request: fallback, tagging, conversion, report |
 | `uyerip.services.search` | Search the catalog with input validation |
-| `uyerip.services.library` | Read library ownership and plan numbered paths |
+| `uyerip.services.history` | List downloads by their ownership tags |
+| `uyerip.services.numbering` | Plan chronological filenames |
 | `uyerip.services.auth` | Log in, import a desktop session, show status, log out |
 | `uyerip.services.worker` | Serve download requests from a job source |
 | `uyerip.adapters.session_store` | Store the Tidal session in a private JSON file with a lock |
-| `uyerip.adapters.files` | Write files atomically and remove files |
+| `uyerip.adapters.files` | Write and remove files and acquire advisory locks |
+| `uyerip.adapters.library_store` | Access the local library and recover publication transactions |
 | `uyerip.adapters.transfer` | Retry transient download failures with backoff |
 | `uyerip.adapters.fetch` | Download and decrypt audio streams to a `.part` file |
 | `uyerip.adapters.artwork` | Download, resize, and save cover art |

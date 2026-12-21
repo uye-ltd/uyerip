@@ -9,7 +9,7 @@ import pytest
 from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
 
 from uyerip.adapters.fetch import HttpAudioFetcher
-from uyerip.adapters.tidal.http import RetryPolicy
+from uyerip.adapters.transfer import RetryPolicy
 from uyerip.services.errors import TidalApiError
 from uyerip.services.models import Quality, StreamInfo
 

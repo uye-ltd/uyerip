@@ -120,6 +120,26 @@ def test_available_uses_path_lookup(monkeypatch: pytest.MonkeyPatch, tmp_path: P
     assert not FfmpegTranscoder(str(tmp_path / "nope")).available()
 
 
+def test_available_caches_first_lookup(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    calls: list[str] = []
+    program = str(tmp_path / "fake-ffmpeg")
+    missing = str(tmp_path / "missing")
+
+    def lookup(path: str) -> str | None:
+        calls.append(path)
+        return program if path == program else None
+
+    monkeypatch.setattr(shutil, "which", lookup)
+    available = FfmpegTranscoder(program)
+    unavailable = FfmpegTranscoder(missing)
+    assert not calls
+
+    for _ in range(2):
+        assert available.available()
+        assert not unavailable.available()
+    assert calls == [program, missing]
+
+
 class FakeProcess:
     def __init__(
         self, *, code: int = 0, stdout: bytes = b"", stderr: bytes = b"", hang: bool = False

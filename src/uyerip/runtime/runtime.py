@@ -11,29 +11,30 @@ import httpx
 from uyerip.adapters.artwork import TidalArtwork, save_cover
 from uyerip.adapters.fetch import HttpAudioFetcher
 from uyerip.adapters.ffmpeg import FfmpegTranscoder
+from uyerip.adapters.library_store import FileLibraryStore
 from uyerip.adapters.session_store import JsonSessionStore
 from uyerip.adapters.tagging import MutagenTagger, read_identity
 from uyerip.adapters.tidal.auth import TidalAuth
 from uyerip.adapters.tidal.catalog import TidalCatalog
 from uyerip.adapters.tidal.desktop import import_desktop_session
-from uyerip.adapters.tidal.http import RetryPolicy, TidalApi, TidalHttp, build_client
+from uyerip.adapters.tidal.http import TidalApi, TidalHttp, build_client
 from uyerip.adapters.tidal.limiter import TokenBucket
 from uyerip.adapters.tidal.session import TidalSessionManager
 from uyerip.adapters.tidal.streams import TidalStreams
+from uyerip.adapters.transfer import RetryPolicy
 from uyerip.config import Settings
 from uyerip.runtime.control import SystemClock, new_request_id
 from uyerip.runtime.journal import load_attempt, record_attempt
 from uyerip.runtime.options import OptionOverrides, default_options, resolve_options
-from uyerip.services import auth, download, search
+from uyerip.services import auth, download, history, search
 from uyerip.services.auth import AuthStatus
 from uyerip.services.download import DownloadPorts
-from uyerip.services.errors import StorageError
+from uyerip.services.history import HistoryEntry
 from uyerip.services.jobs import DownloadOptions, DownloadRequest
 from uyerip.services.models import (
     DeviceLogin,
     ItemKind,
     ItemRef,
-    MediaIdentity,
     RunReport,
     SearchHit,
     TidalSession,
@@ -48,31 +49,6 @@ class _Tidal:
     auth: TidalAuth
     catalog: TidalCatalog
     streams: TidalStreams
-
-
-@dataclass(frozen=True, slots=True)
-class HistoryEntry:
-    """One audio file and its embedded download metadata."""
-
-    path: Path
-    identity: MediaIdentity
-
-
-def _scan_history(root: Path, limit: int | None) -> list[HistoryEntry]:
-    try:
-        entries = [
-            HistoryEntry(path, identity)
-            for path in root.rglob("*")
-            if not path.name.startswith((".uyerip-move-", ".uyerip-part-"))
-            and not path.is_symlink()
-            and (identity := read_identity(path)) is not None
-        ]
-    except OSError as error:
-        raise StorageError(f"Cannot scan downloads in {root}") from error
-    entries.sort(
-        key=lambda entry: (entry.identity.saved_at.timestamp(), str(entry.path)), reverse=True
-    )
-    return entries[:limit]
 
 
 class Runtime:
@@ -170,7 +146,7 @@ class Runtime:
     ) -> Sequence[HistoryEntry]:
         """Return tagged audio files from the chosen download root, newest first."""
         root = output_dir if output_dir is not None else self.settings.downloads.folder
-        return await asyncio.to_thread(_scan_history, root, limit)
+        return await history.scan(FileLibraryStore(read_identity), root, limit)
 
     async def start_login(self) -> DeviceLogin:
         """Start a device-code login."""
@@ -252,7 +228,7 @@ class Runtime:
             tagger=MutagenTagger(),
             transcoder=FfmpegTranscoder(self.settings.conversion.ffmpeg_path),
             clock=self.clock,
-            read_identity=read_identity,
+            library=FileLibraryStore(read_identity),
             save_cover=save_cover,
         )
 

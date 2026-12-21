@@ -1,13 +1,15 @@
+import asyncio
 import contextlib
-import fcntl
 import json
 import os
 import tempfile
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from datetime import datetime
 from pathlib import Path
-from types import TracebackType
-from typing import Final, Self
+from typing import Final
 
+from uyerip.adapters.files import file_lock
 from uyerip.services.errors import LOGIN_HINT, AuthRequiredError
 from uyerip.services.models import TidalSession
 
@@ -16,58 +18,18 @@ FILE_MODE: Final = 0o600
 DIR_MODE: Final = 0o700
 
 
-class FileLock:
-    """Advisory exclusive lock on a file (`fcntl.flock`), shared across processes."""
-
-    def __init__(self, path: Path) -> None:
-        self.path = path
-        self._fd: int | None = None
-
-    def acquire(self) -> None:
-        """Block until the lock is held."""
-        if self._fd is not None:
-            raise RuntimeError("lock is already held")
-        self.path.parent.mkdir(parents=True, exist_ok=True, mode=DIR_MODE)
-        fd = os.open(self.path, os.O_RDWR | os.O_CREAT, FILE_MODE)
-        try:
-            fcntl.flock(fd, fcntl.LOCK_EX)
-        except BaseException:
-            os.close(fd)
-            raise
-        self._fd = fd
-
-    def release(self) -> None:
-        """Release the lock; does nothing when it is not held."""
-        fd, self._fd = self._fd, None
-        if fd is None:
-            return
-        try:
-            fcntl.flock(fd, fcntl.LOCK_UN)
-        finally:
-            os.close(fd)
-
-    def __enter__(self) -> Self:
-        self.acquire()
-        return self
-
-    def __exit__(
-        self,
-        exc_type: type[BaseException] | None,
-        exc: BaseException | None,
-        traceback: TracebackType | None,
-    ) -> None:
-        self.release()
-
-
 class JsonSessionStore:
     """`SessionStore` in a JSON file with mode 0600, replaced atomically."""
 
     def __init__(self, path: Path) -> None:
         self.path = path
 
-    def lock(self) -> FileLock:
+    @asynccontextmanager
+    async def lock(self) -> AsyncIterator[None]:
         """Return the lock on `<file>.lock` that guards refreshing the session."""
-        return FileLock(self.path.with_name(f"{self.path.name}.lock"))
+        await asyncio.to_thread(self.path.parent.mkdir, parents=True, exist_ok=True, mode=DIR_MODE)
+        async with file_lock(self.path.with_name(f"{self.path.name}.lock")):
+            yield
 
     def load(self) -> TidalSession | None:
         """Return the stored session, or None when there is no file."""

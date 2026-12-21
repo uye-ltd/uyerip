@@ -11,7 +11,7 @@ from pathlib import Path
 from typing import Final
 from uuid import uuid4
 
-from uyerip.services import library
+from uyerip.services import numbering
 from uyerip.services.concurrency import TaskCache, first_error, until_cancelled
 from uyerip.services.errors import (
     LOGIN_HINT,
@@ -76,6 +76,7 @@ from uyerip.services.ports import (
     CancelToken,
     Catalog,
     Clock,
+    LibraryStore,
     ProgressSink,
     StreamProvider,
     Tagger,
@@ -105,7 +106,7 @@ class DownloadPorts:
     transcoder: Transcoder
     clock: Clock
     save_cover: Callable[[bytes, Path], None]
-    read_identity: library.IdentityReader
+    library: LibraryStore
     run_blocking: BlockingRunner = asyncio.to_thread
 
 
@@ -215,6 +216,7 @@ class _Run:
         self._numbered: dict[Path, ItemRef] = {}
         self._blocked: dict[Path, BaseException] = {}
         self._layout_key = _layout_key(request.options.layout, request.options.naming)
+        self._planning_lock = asyncio.Lock()
         self._planned_files: dict[Path, MediaIdentity] = {}
         self.moves: dict[Path, Path] = {}
 
@@ -242,7 +244,7 @@ class _Run:
         try:
             async with asyncio.TaskGroup() as group:
                 async for item in self._resolver.resolve_all(self._refs):
-                    self._accept(item, group, numbered)
+                    await self._accept(item, group, numbered)
                 for index, job in sorted(
                     numbered, key=lambda pair: pair[1].album.release_date or date.max
                 ):
@@ -251,7 +253,7 @@ class _Run:
             raise first_error(errors) from None
         await self._renumber()
 
-    def _accept(
+    async def _accept(
         self, item: ResolvedItem, group: asyncio.TaskGroup, numbered: list[tuple[int, TrackJob]]
     ) -> None:
         self._sink.emit(
@@ -262,7 +264,7 @@ class _Run:
         for job in item.jobs:
             index = next(self._order)
             try:
-                targets = self._planned_targets(job, assign_sequence=False)
+                targets = await self._planned_targets(job, assign_sequence=False)
             except ServiceError, OSError:
                 # _track records planning failures as outcomes.
                 targets = ()
@@ -328,7 +330,7 @@ class _Run:
         if template is None:
             return False
         release = identity.release_date
-        number = library.NUMBER.match(path.name)
+        number = numbering.NUMBER.match(path.name)
         fields: dict[str, str | int] = dict(identity.legacy_naming)
         fields.update(
             {
@@ -368,14 +370,18 @@ class _Run:
         )
         layout = self._options.layout
         candidates = (
-            await self._ports.run_blocking(self._library_files)
+            tuple(
+                path
+                for path in await self._ports.library.walk_files(self._root)
+                if not path.name.startswith(".uyerip")
+            )
             if layout.track or layout.rules or not layout.enabled
-            else library.entries(self._root)
+            else await self._ports.library.entries(self._root)
         )
         paths = []
         for role in roles:
             for path in candidates:
-                identity = self._identity(path)
+                identity = await self._identity(path)
                 if (
                     identity is None
                     or identity.track_id != track_id
@@ -412,14 +418,6 @@ class _Run:
                 return ()
         return tuple(paths)
 
-    def _library_files(self) -> tuple[Path, ...]:
-        return tuple(
-            path
-            for directory, _, _ in self._root.walk()
-            for path in library.entries(directory)
-            if not path.is_symlink() and path.is_file()
-        )
-
     async def _track(self, index: int, job: TrackJob) -> None:
         async with self._limit:
             self._sink.emit(TrackStarted(self._request_id, job.ref, job.track.title))
@@ -435,25 +433,27 @@ class _Run:
         self._outcomes[index] = outcome
         self._sink.emit(TrackFinished(self._request_id, outcome))
 
-    def _identity(self, path: Path) -> MediaIdentity | None:
-        if path.is_symlink():
-            return None
-        return self._planned_files.get(path) or self._ports.read_identity(path)
+    async def _identity(self, path: Path) -> MediaIdentity | None:
+        planned = self._planned_files.get(path)
+        if planned is not None:
+            fingerprint = await self._ports.library.file_identity(path)
+            return planned if fingerprint is None or not fingerprint.symlink else None
+        return await self._ports.library.read_identity(path)
 
-    def _sequence(self, directory: Path, job: TrackJob) -> int:
-        current = [*library.numbered_paths(directory)]
+    async def _sequence(self, directory: Path, job: TrackJob) -> int:
+        current = list(numbering.numbered_paths(await self._ports.library.entries(directory)))
         current.extend(
             (int(match[0]), path)
             for path in self._planned_files
-            if path.parent == directory and (match := library.NUMBER.match(path.name)) is not None
+            if path.parent == directory and (match := numbering.NUMBER.match(path.name)) is not None
         )
         for number, path in current:
-            identity = self._identity(path)
+            identity = await self._identity(path)
             if identity is not None and identity.numbered and identity.track_id == job.track.id:
                 return number
         return max((number for number, _ in current), default=0) + 1
 
-    def _target(
+    async def _target(
         self,
         job: TrackJob,
         quality: Quality,
@@ -492,7 +492,7 @@ class _Run:
                     source=source,
                     extension=extension,
                     codec=codec,
-                    sequence=self._sequence(stem.parent, job),
+                    sequence=await self._sequence(stem.parent, job),
                 )
             path = stem.with_name(f"{stem.name}.{extension}")
         else:
@@ -511,13 +511,15 @@ class _Run:
         base = Path(nominal)
         return _placement_pattern(base.stem, base.suffix).fullmatch(current) is not None
 
-    def _candidates(self, target: _Target, job: TrackJob) -> tuple[tuple[Path, MediaIdentity], ...]:
+    async def _candidates(
+        self, target: _Target, job: TrackJob
+    ) -> tuple[tuple[Path, MediaIdentity], ...]:
         pattern = _placement_pattern(target.path.stem, target.path.suffix)
         candidates = []
-        for existing in self._folder_entries(target.path.parent).values():
+        for existing in (await self._folder_entries(target.path.parent)).values():
             if pattern.fullmatch(existing.name) is None:
                 continue
-            identity = self._identity(existing)
+            identity = await self._identity(existing)
             if (
                 identity is not None
                 and identity.track_id == job.track.id
@@ -527,15 +529,19 @@ class _Run:
                 candidates.append((existing, identity))
         return tuple(candidates)
 
-    def _folder_entries(self, directory: Path) -> dict[str, Path]:
-        entries = {path.name.casefold(): path for path in library.entries(directory)}
+    async def _folder_entries(self, directory: Path) -> dict[str, Path]:
+        entries = {
+            path.name.casefold(): path for path in await self._ports.library.entries(directory)
+        }
         entries.update(
             {path.name.casefold(): path for path in self._planned_files if path.parent == directory}
         )
         return entries
 
-    def _locate(self, target: _Target, job: TrackJob, quality: Quality) -> tuple[_Target, bool]:
-        candidates = self._candidates(target, job)
+    async def _locate(
+        self, target: _Target, job: TrackJob, quality: Quality
+    ) -> tuple[_Target, bool]:
+        candidates = await self._candidates(target, job)
         for existing, identity in candidates:
             if self._matches_profile(target, identity, quality):
                 return replace(target, path=existing), True
@@ -543,7 +549,7 @@ class _Run:
             for existing, _ in candidates:
                 if existing.name.casefold() == target.path.name.casefold():
                     return replace(target, path=existing), True
-        return self._available(target), False
+        return await self._available(target), False
 
     def _matches_profile(self, target: _Target, identity: MediaIdentity, quality: Quality) -> bool:
         return (
@@ -552,7 +558,7 @@ class _Run:
             and (not self._options.strict_quality or identity.quality is quality)
         )
 
-    def _targets(
+    async def _targets(
         self,
         job: TrackJob,
         quality: Quality,
@@ -561,11 +567,13 @@ class _Run:
         *,
         assign_sequence: bool = True,
     ) -> tuple[_Target, ...]:
-        original = self._target(job, quality, (extension, codec), assign_sequence=assign_sequence)
+        original = await self._target(
+            job, quality, (extension, codec), assign_sequence=assign_sequence
+        )
         conversion = self._options.conversion
         if conversion is None:
             return (original,)
-        final = self._target(
+        final = await self._target(
             job,
             quality,
             (conversion.codec.extension, conversion.codec.value.lower()),
@@ -582,31 +590,35 @@ class _Run:
     def _planned_quality(self, job: TrackJob) -> Quality:
         return job.quality if self._options.strict_quality else (job.planned_quality or job.quality)
 
-    def _planned_targets(
+    async def _planned_targets(
         self, job: TrackJob, *, assign_sequence: bool = True
     ) -> tuple[_Target, ...]:
         quality = self._planned_quality(job)
         extension, codec = quality_format(quality)
-        return self._targets(job, quality, extension, codec, assign_sequence=assign_sequence)
+        return await self._targets(job, quality, extension, codec, assign_sequence=assign_sequence)
 
     async def _process(self, job: TrackJob) -> TrackOutcome:
         planned = self._planned_quality(job)
-        predicted = self._planned_targets(job)
         if self._options.dry_run:
-            paths = tuple(self._plan(job, target, planned) for target in predicted)
+            async with self._planning_lock:
+                predicted = await self._planned_targets(job)
+                paths = [await self._plan(job, target, planned) for target in predicted]
             status = (
                 OutcomeStatus.SKIPPED if all(found for _, found in paths) else OutcomeStatus.PLANNED
             )
             result = self._outcome(job, status, tuple(target.path for target, _ in paths), planned)
             warnings = tuple(
-                f"Pending file recovery in {path}"
-                for path in sorted({target.path.parent for target in predicted})
-                if library.recovery_pending(path)
+                [
+                    f"Pending file recovery in {path}"
+                    for path in sorted({target.path.parent for target in predicted})
+                    if await self._ports.library.recovery_pending(path)
+                ]
             )
             return replace(result, warnings=warnings)
 
+        predicted = await self._planned_targets(job)
         await self._recover_targets(job, predicted)
-        predicted = self._planned_targets(job)
+        predicted = await self._planned_targets(job)
         if not self._options.force:
             existing = await self._ready(job, predicted, planned)
             if all(path is not None for path in existing):
@@ -616,22 +628,24 @@ class _Run:
             local = await self._conversion_source(job)
             if local is not None:
                 source, stream = local
-                targets = self._targets(job, stream.quality, stream.extension, _codec(stream.codec))
+                targets = await self._targets(
+                    job, stream.quality, stream.extension, _codec(stream.codec)
+                )
                 return await self._deliver(job, stream, targets, source=source)
         stream = await self._stream(job)
-        targets = self._targets(job, stream.quality, stream.extension, _codec(stream.codec))
+        targets = await self._targets(job, stream.quality, stream.extension, _codec(stream.codec))
         return await self._deliver(job, stream, targets)
 
     async def _recover_targets(self, job: TrackJob, targets: tuple[_Target, ...]) -> None:
         for directory in sorted({target.path.parent.resolve() for target in targets}):
             try:
-                if library.recovery_pending(directory):
-                    async with library.lock_folder(directory, self._root):
-                        library.recover(directory)
-                        if library.numbering_pending(directory):
+                if await self._ports.library.recovery_pending(directory):
+                    async with self._ports.library.lock_folder(directory, self._root):
+                        await self._ports.library.recover(directory)
+                        if await self._ports.library.numbering_pending(directory):
                             self._numbered.setdefault(directory, job.source or job.ref)
                         else:
-                            library.clear_numbering(directory)
+                            await self._ports.library.clear_numbering(directory)
             except (StorageError, OSError) as exc:
                 self._blocked[directory] = exc
 
@@ -641,10 +655,10 @@ class _Run:
         qualities = (job.quality,) if self._options.strict_quality else job.quality.fallbacks()
         for quality in qualities:
             extension, codec = quality_format(quality)
-            original = self._target(job, quality, (extension, codec))
+            original = await self._target(job, quality, (extension, codec))
             await self._recover_targets(job, (original,))
             [path] = await self._ready(job, (original,), quality)
-            if path is not None and (identity := self._identity(path)) is not None:
+            if path is not None and (identity := await self._identity(path)) is not None:
                 return path, StreamInfo(
                     (),
                     codec,
@@ -655,8 +669,8 @@ class _Run:
                 )
         return None
 
-    def _plan(self, job: TrackJob, target: _Target, quality: Quality) -> tuple[_Target, bool]:
-        target, matched = self._locate(target, job, quality)
+    async def _plan(self, job: TrackJob, target: _Target, quality: Quality) -> tuple[_Target, bool]:
+        target, matched = await self._locate(target, job, quality)
         if not matched or self._options.force:
             self._planned_files[target.path] = self._media_identity(job, target, quality)
             if target.numbered and job.album.type is AlbumType.SINGLE and not matched:
@@ -671,7 +685,7 @@ class _Run:
             if target.path.parent.resolve() in self._blocked:
                 ready.append(None)
                 continue
-            for path, identity in self._candidates(target, job):
+            for path, identity in await self._candidates(target, job):
                 if not self._matches_profile(target, identity, quality):
                     continue
                 try:
@@ -813,10 +827,12 @@ class _Run:
             folders.add(source.parent.resolve())
         async with AsyncExitStack() as stack:
             for folder in sorted(folders):
-                await stack.enter_async_context(library.lock_folder(folder, self._root))
-            library.recover(directory)
+                await stack.enter_async_context(self._ports.library.lock_folder(folder, self._root))
+            await self._ports.library.recover(directory)
             job, stream = tags.job, tags.stream
-            targets = self._targets(job, stream.quality, stream.extension, _codec(stream.codec))
+            targets = await self._targets(
+                job, stream.quality, stream.extension, _codec(stream.codec)
+            )
             target = next(item for item in targets if item.role == target.role)
             if not self._options.force:
                 [ready] = await self._ready(job, (target,), stream.quality)
@@ -828,23 +844,23 @@ class _Run:
 
     async def _store(self, target: _Target, tags: TrackTags, source: Path | None) -> Path:
         job, stream = tags.job, tags.stream
-        located, owned = self._locate(target, job, stream.quality)
+        located, owned = await self._locate(target, job, stream.quality)
         if owned and not self._options.force:
-            located = self._available(located, first=2)
+            located = await self._available(located, first=2)
             owned = False
-        expected = library.file_identity(located.path) if owned else None
+        expected = await self._ports.library.file_identity(located.path) if owned else None
         if owned:
-            identity = self._identity(located.path)
+            identity = await self._identity(located.path)
             if (
                 expected is None
                 or identity is None
                 or identity.track_id != job.track.id
                 or identity.role != located.role
                 or not self._matches_placement(located.path, identity)
-                or library.file_identity(located.path) != expected
+                or await self._ports.library.file_identity(located.path) != expected
             ):
                 raise StorageError(f"Replacement target changed: {located.path}")
-        library.ensure_publish_supported(located.path.parent, replacement=owned)
+        await self._ports.library.ensure_publish_supported(located.path.parent, replacement=owned)
         tags = replace(tags, identity=self._media_identity(job, located, stream.quality, stream))
         part = self._temporary(located.path)
         try:
@@ -853,8 +869,8 @@ class _Run:
             else:
                 await self._convert_part(tags, part, source)
             if self._uses_chronology(job, located) and not owned:
-                library.mark_numbering(located.path, part)
-            library.publish(part, located.path, expected)
+                await self._ports.library.mark_numbering(located.path, part)
+            await self._ports.library.publish(part, located.path, expected)
         finally:
             part.unlink(missing_ok=True)
         if located.numbered and job.album.type is AlbumType.SINGLE and not owned:
@@ -867,7 +883,9 @@ class _Run:
         if conversion is None:
             raise MediaError("No conversion profile for the output")
         if source is None and not self._options.force:
-            original = self._target(job, stream.quality, (stream.extension, _codec(stream.codec)))
+            original = await self._target(
+                job, stream.quality, (stream.extension, _codec(stream.codec))
+            )
             [source] = await self._ready(job, (original,), stream.quality)
         temporary = None
         try:
@@ -888,9 +906,9 @@ class _Run:
             and job.album.type is AlbumType.SINGLE
         )
 
-    def _available(self, target: _Target, first: int = 1) -> _Target:
+    async def _available(self, target: _Target, first: int = 1) -> _Target:
         nominal = target.path.with_name(target.nominal)
-        taken = self._folder_entries(nominal.parent)
+        taken = await self._folder_entries(nominal.parent)
         number = first
         candidate = nominal if first == 1 else nominal.with_stem(f"{nominal.stem} ({number})")
         while candidate.name.casefold() in taken:
@@ -937,11 +955,8 @@ class _Run:
         verified: set[Path] = set()
         unreadable: set[Path] = set()
 
-        def read(path: Path) -> MediaIdentity | None:
-            return None if path in unreadable else self._identity(path)
-
         while True:
-            moves = await self._ports.run_blocking(library.renames, directory, read)
+            moves = await self._numbering_moves(directory, unreadable=unreadable)
             pending = moves.keys() - verified
             if not pending:
                 return moves
@@ -953,25 +968,34 @@ class _Run:
                 else:
                     verified.add(path)
 
+    async def _numbering_moves(
+        self, directory: Path, unreadable: set[Path] | None = None
+    ) -> dict[Path, Path]:
+        entries = await self._ports.library.entries(directory)
+        paths = dict.fromkeys(
+            (*entries, *(path for path in self._planned_files if path.parent == directory))
+        )
+        identities = {
+            path: await self._identity(path)
+            for _, path in numbering.numbered_paths(paths)
+            if unreadable is None or path not in unreadable
+        }
+        return numbering.renames(paths, identities.get)
+
     async def _renumber(self) -> None:
         if self._options.layout.singles_numbering != "chronological":
             return
         for directory, ref in sorted(self._numbered.items()):
             if self._options.dry_run:
-                entries = {
-                    path: identity
-                    for path, identity in self._planned_files.items()
-                    if path.parent == directory
-                }
-                self.moves.update(library.renames(directory, self._identity, entries))
+                self.moves.update(await self._numbering_moves(directory))
                 continue
             try:
-                async with library.lock_folder(directory, self._root):
-                    library.recover(directory)
+                async with self._ports.library.lock_folder(directory, self._root):
+                    await self._ports.library.recover(directory)
                     moves = await self._verified_renames(directory)
-                    library.apply_renames(directory, moves)
+                    await self._ports.library.apply_renames(directory, moves)
                     self.moves.update(moves)
-                    library.clear_numbering(directory)
+                    await self._ports.library.clear_numbering(directory)
             except (StorageError, OSError) as exc:
                 index = next(self._order)
                 self._finish(
@@ -1053,7 +1077,7 @@ class _Run:
     async def _publish_cover(self, cover_id: str, path: Path) -> str | None:
         directory = path.parent
         size_px = self._options.artwork.save_px
-        if library.file_identity(path) is not None:
+        if await self._ports.library.file_identity(path) is not None:
             if self._options.force:
                 return self._cover_warning(directory, f"{path} already exists")
             return None
@@ -1061,7 +1085,7 @@ class _Run:
         try:
             data = await self._cover(cover_id, size_px)
             await self._ports.run_blocking(self._ports.save_cover, data, part)
-            library.publish(part, path)
+            await self._ports.library.publish(part, path)
             self._cover_dirs.add(directory)
         except (ServiceError, OSError) as error:
             self._covers.discard_failed(f"{cover_id}:{size_px}")

@@ -1,12 +1,40 @@
+import asyncio
+import random
 from collections.abc import Awaitable, Callable
+from dataclasses import dataclass
+from datetime import UTC, datetime
 
 import httpx
 
-from uyerip.adapters.tidal.http import RetryPolicy
 from uyerip.services.errors import TidalApiError
 from uyerip.utils.log import get_logger
 
+type Now = Callable[[], datetime]
+type Sleep = Callable[[float], Awaitable[None]]
+
 log = get_logger()
+
+
+def utcnow() -> datetime:
+    """Return the current UTC time; the default retry clock."""
+    return datetime.now(UTC)
+
+
+@dataclass(frozen=True, slots=True)
+class RetryPolicy:
+    """Retry limits and the injectable sleep, jitter, and clock."""
+
+    max_retries: int = 5
+    base_delay: float = 1.0
+    max_delay: float = 60.0
+    sleep: Sleep = asyncio.sleep
+    jitter: Callable[[], float] = random.random
+    now: Now = utcnow
+
+    def delay(self, attempt: int) -> float:
+        """Exponential delay for a zero-based attempt, capped, with jitter of a factor 0.5 to 1."""
+        delay = min(self.max_delay, self.base_delay * 2.0**attempt)
+        return delay * (0.5 + self.jitter() / 2)
 
 
 class TransientError(Exception):

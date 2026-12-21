@@ -4,6 +4,7 @@ import math
 import shutil
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
+from functools import cached_property
 from pathlib import Path
 from typing import Final, Protocol
 
@@ -157,14 +158,19 @@ class FfmpegTranscoder:
 
     def available(self) -> bool:
         """Whether ffmpeg is on the PATH or at the configured path."""
-        return shutil.which(self._ffmpeg) is not None
+        return self._executable is not None
+
+    @cached_property
+    def _executable(self) -> str | None:
+        return shutil.which(self._ffmpeg)
 
     async def convert(self, src: Path, dest_part: Path, options: ConversionOptions) -> None:
         """Convert `src` to `dest_part` and verify the result; `src` is never touched."""
-        if not self.available():
+        executable = self._executable
+        if executable is None:
             raise ToolMissingError(f"ffmpeg not found: {self._ffmpeg!r}")
         source = await asyncio.to_thread(probe_source, src)
-        args = build_args(self._ffmpeg, src, dest_part, options, source)
+        args = build_args(executable, src, dest_part, options, source)
         dest_part.parent.mkdir(parents=True, exist_ok=True)
         try:
             _, stderr, code = await self._run(args)
@@ -178,10 +184,11 @@ class FfmpegTranscoder:
 
     async def verify(self, path: Path, expected_duration: float | None = None) -> None:
         """Decode the entire audio stream and check its duration when known."""
-        if not self.available():
+        executable = self._executable
+        if executable is None:
             raise ToolMissingError(f"ffmpeg not found: {self._ffmpeg!r}")
         args = [
-            self._ffmpeg,
+            executable,
             "-nostdin",
             "-hide_banner",
             "-loglevel",

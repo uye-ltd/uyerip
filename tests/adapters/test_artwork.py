@@ -6,7 +6,7 @@ import pytest
 from PIL import Image
 
 from uyerip.adapters.artwork import TidalArtwork, save_cover
-from uyerip.adapters.tidal.http import RetryPolicy
+from uyerip.adapters.transfer import RetryPolicy
 from uyerip.services.errors import InvalidInputError, TidalApiError
 
 COVER = "1a2b3c4d-1111-2222-3333-444455556666"

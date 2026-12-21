@@ -5,6 +5,7 @@ from dataclasses import dataclass, field
 from datetime import UTC, date, datetime
 from pathlib import Path
 
+from uyerip.adapters.library_store import FileLibraryStore
 from uyerip.services.download import DownloadPorts
 from uyerip.services.errors import (
     AssetNotReadyError,
@@ -30,6 +31,7 @@ from uyerip.services.models import (
     Track,
     TrackTags,
 )
+from uyerip.services.numbering import IdentityReader
 from uyerip.services.ports import ByteProgress
 
 NOW = datetime(2026, 12, 18, 12, 0, tzinfo=UTC)
@@ -328,6 +330,21 @@ class EventToken:
         await self._event.wait()
 
 
+class CountingLibraryStore(FileLibraryStore):
+    def __init__(self, read: IdentityReader) -> None:
+        super().__init__(read)
+        self.identity_reads = 0
+        self.walks = 0
+
+    async def read_identity(self, path: Path) -> MediaIdentity | None:
+        self.identity_reads += 1
+        return await super().read_identity(path)
+
+    async def walk_files(self, root: Path) -> tuple[Path, ...]:
+        self.walks += 1
+        return await super().walk_files(root)
+
+
 @dataclass
 class Harness:
     """All fakes of a download run."""
@@ -359,6 +376,6 @@ class Harness:
             tagger=self.tagger,
             transcoder=self.transcoder,
             clock=FakeClock(),
-            read_identity=self.tagger.read_identity,
+            library=CountingLibraryStore(self.tagger.read_identity),
             save_cover=self.save_cover,
         )

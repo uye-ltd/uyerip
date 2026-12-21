@@ -9,10 +9,8 @@ from pydantic import BaseModel
 from uyerip.adapters.tidal.http import (
     API_URL,
     AUTH_URL,
-    Now,
     TidalHttp,
     parse_error,
-    utcnow,
 )
 from uyerip.adapters.tidal.schemas import (
     DeviceAuthorization,
@@ -20,6 +18,7 @@ from uyerip.adapters.tidal.schemas import (
     TokenError,
     TokenResponse,
 )
+from uyerip.adapters.transfer import Now, utcnow
 from uyerip.services.errors import LOGIN_HINT, AuthRequiredError, TidalApiError
 from uyerip.services.models import DeviceLogin, TidalSession
 from uyerip.utils.log import get_logger

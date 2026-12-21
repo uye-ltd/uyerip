@@ -7,16 +7,16 @@ Commands are thin: they read input, call a use case through the runtime, and ren
 | Services | `uyerip/services/` | Domain models, ports (Protocols), use cases, and `ServiceError` subclasses | Services and the standard library |
 | Adapters | `uyerip/adapters/` | Implementations of service ports: Tidal API, files, tagging, ffmpeg | Services, utilities, configuration, and third-party libraries |
 | Runtime | `uyerip/runtime/` | Composition root shared by all interfaces: settings, adapters, use cases | Adapters, services, utilities, configuration |
-| CLI | `uyerip/cli/` | Typer apps, options, `AppContext`, error reporting, output | All layers |
+| CLI | `uyerip/cli/` | Typer apps, options, `AppContext`, error reporting, output | Runtime, services, utilities, configuration |
 | Configuration | `uyerip/config/` | `Settings` with defaults in code, loaded from `UYERIP_*` and `.env` | Pydantic and the standard library |
 | Utilities | `uyerip/utils/` | Console, logging, output, stdin, metadata helpers | Configuration and third-party libraries |
 | Entry point | `uyerip/main.py` | Validate configuration, set up logging, run the app | All layers |
 
 ### Rules
 
-- Layers, from top to bottom: entry point, CLI, runtime, adapters, utilities and services (independent of each other), configuration. A layer may import any layer below it and never one above it.
-- Services import no other layer and none of Typer, Click, Rich, structlog, Pydantic, Pydantic Settings, platformdirs, httpx, mutagen, Pillow, or cryptography.
-- Runtime imports none of Typer, Click, Rich, or `uyerip.cli`. Adapters also do not import `uyerip.runtime`.
+- Layers, from top to bottom: entry point, CLI, runtime, adapters, utilities and services (independent of each other), configuration. A layer may import layers below it. The CLI accesses adapters through the runtime.
+- Services import no other layer and none of Typer, Click, Rich, structlog, Pydantic, Pydantic Settings, platformdirs, httpx, mutagen, Pillow, or cryptography. They also cannot import `os`, `fcntl`, `ctypes`, `tempfile`, `shutil`, `subprocess`, `socket`, or `sqlite3`. Use `LibraryStore` for library I/O.
+- Runtime imports none of Typer, Click, Rich, or `uyerip.cli`. Adapters also do not import `uyerip.runtime`. Generic adapters (transfer, files, ffmpeg, tagging, library store, and session store) do not depend on the Tidal adapter.
 - A future interface package (for example `workers`) sits beside `cli`, imports the runtime, and never imports `cli`.
 - A module or package whose name starts with `_` is imported only by modules in the same package and its subpackages.
 - Only `load_settings()`, called from `main` and the root callback, reads the environment and `.env`. Other code receives settings as arguments, such as `setup_logging(settings.log)`.
@@ -24,7 +24,7 @@ Commands are thin: they read input, call a use case through the runtime, and ren
 - Packages installed only as transitive dependencies are not imported directly.
 - Scripts in `docs/` import only the modules they document, such as `uyerip.config.settings`.
 
-import-linter checks the layers (exhaustively per package), the third-party packages of each layer, and direct imports of transitive dependencies with `uv run poe lint-imports`; the contracts are in `pyproject.toml`. Rules that the contracts do not cover are checked in review.
+import-linter checks the layers (exhaustively per package), the third-party packages of each layer, and direct imports of transitive dependencies with `uv run poe lint-imports`; the contracts are in `pyproject.toml`. Import-linter also checks direct CLI imports of adapters and direct imports of `services._serial` from outside services. Code review checks other private imports and calls to filesystem methods on `Path`, which services use for pure path manipulation.
 
 ## An invocation through the layers
 
@@ -38,7 +38,7 @@ import-linter checks the layers (exhaustively per package), the third-party pack
 
 The download use case reads embedded ownership tags to identify files it can skip or replace. The runtime exposes those records through `history list` and uses request journals to replay a request through `retry`.
 
-The download pipeline stages audio before updating existing files and recovers interrupted chronological numbering per folder. A storage failure in one output folder leaves other folders eligible to continue. Publishing to a new path uses an atomic operation that preserves any existing destination. On Linux and macOS, the file adapter can use a native rename with the same guarantee when the filesystem does not support hard links.
+The download pipeline uses `LibraryStore` to stage audio before updating existing files and recovers interrupted chronological numbering per folder. A storage failure in one output folder leaves other folders eligible to continue. Publishing to a new path uses an atomic operation that preserves any existing destination. On Linux and macOS, the file adapter can use a native rename with the same guarantee when the filesystem does not support hard links.
 
 ## Errors and exit codes
 

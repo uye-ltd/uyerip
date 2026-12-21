@@ -1,15 +1,15 @@
+import asyncio
 import fcntl
 import json
 import multiprocessing
 import os
 import stat
-import threading
 from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
 
-from uyerip.adapters.session_store import FileLock, JsonSessionStore
+from uyerip.adapters.session_store import JsonSessionStore
 from uyerip.services.errors import AuthRequiredError
 from uyerip.services.models import TidalSession
 
@@ -93,20 +93,13 @@ def test_corrupt_file(tmp_path: Path, content: str) -> None:
         JsonSessionStore(path).load()
 
 
-def test_lock_file_location(tmp_path: Path) -> None:
-    lock = JsonSessionStore(tmp_path / "session.json").lock()
-
-    assert lock.path == tmp_path / "session.json.lock"
-
-
-def test_lock_is_exclusive_across_processes(tmp_path: Path) -> None:
-    path = tmp_path / "dir" / "session.lock"
+async def test_lock_is_exclusive_across_processes(tmp_path: Path) -> None:
+    store = JsonSessionStore(tmp_path / "dir" / "session")
+    path = store.path.with_suffix(".lock")
     context = multiprocessing.get_context("spawn")
 
-    with FileLock(path) as lock:
-        assert lock.path.exists()
-        with pytest.raises(RuntimeError, match="already held"):
-            lock.acquire()
+    async with store.lock():
+        assert path.exists()
         child = context.Process(target=_try_lock, args=(path,))
         child.start()
         child.join(10)
@@ -127,36 +120,41 @@ def _try_lock(path: Path) -> None:
     raise SystemExit(0)
 
 
-def test_release_without_acquire_and_failed_acquire(
+async def test_cancelled_session_lock_wait_does_not_keep_lock(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    lock = FileLock(tmp_path / "x.lock")
-    lock.release()
+    store = JsonSessionStore(tmp_path / "session.json")
+    waiting = asyncio.Event()
+    real_flock = fcntl.flock
 
-    def interrupted(fd: int, operation: int) -> None:
-        raise KeyboardInterrupt
+    def observe_contention(fd: int, operation: int) -> None:
+        try:
+            real_flock(fd, operation)
+        except BlockingIOError:
+            waiting.set()
+            raise
 
-    monkeypatch.setattr(fcntl, "flock", interrupted)
-    with pytest.raises(KeyboardInterrupt):
-        lock.acquire()
-    assert lock._fd is None
+    async def acquire() -> None:
+        async with store.lock():
+            pass
+
+    monkeypatch.setattr(fcntl, "flock", observe_contention)
+    async with store.lock():
+        task = asyncio.create_task(acquire())
+        await asyncio.wait_for(waiting.wait(), timeout=1)
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+
+    await asyncio.wait_for(acquire(), timeout=1)
 
 
-def test_lock_blocks_threads_until_released(tmp_path: Path) -> None:
-    path = tmp_path / "session.lock"
-    order: list[str] = []
-    first = FileLock(path)
-    first.acquire()
+async def test_session_lock_does_not_follow_symlink(tmp_path: Path) -> None:
+    store = JsonSessionStore(tmp_path / "session")
+    original = tmp_path / "original"
+    original.touch()
+    store.path.with_suffix(".lock").symlink_to(original)
 
-    def worker() -> None:
-        with FileLock(path):
-            order.append("second")
-
-    thread = threading.Thread(target=worker)
-    thread.start()
-    thread.join(0.2)
-    order.append("first")
-    first.release()
-    thread.join(5)
-
-    assert order == ["first", "second"]
+    with pytest.raises(OSError, match="symbolic links"):
+        async with store.lock():
+            pytest.fail("symlink lock acquired")

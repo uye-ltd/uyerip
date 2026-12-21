@@ -7,12 +7,12 @@ import httpx
 import pytest
 
 from uyerip.adapters.tidal.http import (
-    RetryPolicy,
     TidalApi,
     TidalHttp,
     build_client,
 )
 from uyerip.adapters.tidal.limiter import TokenBucket
+from uyerip.adapters.transfer import RetryPolicy
 from uyerip.services.errors import (
     AssetNotReadyError,
     AuthRequiredError,

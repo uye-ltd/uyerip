@@ -1,26 +1,16 @@
 import asyncio
 from collections.abc import Callable
-from datetime import datetime, timedelta
-from typing import Final, Protocol
+from contextlib import AbstractAsyncContextManager
+from datetime import timedelta
+from typing import Final
 
-from uyerip.adapters.tidal.http import utcnow
+from uyerip.adapters.files import run_file_mutation
+from uyerip.adapters.transfer import Now, utcnow
 from uyerip.services.errors import LOGIN_HINT, AuthRequiredError
 from uyerip.services.models import TidalSession
 from uyerip.services.ports import AuthGateway, SessionStore
 
 REFRESH_MARGIN: Final = timedelta(minutes=10)
-
-
-class InterProcessLock(Protocol):
-    """Blocking lock shared with other processes, such as `FileLock`."""
-
-    def acquire(self) -> None:
-        """Block until the lock is held."""
-        ...
-
-    def release(self) -> None:
-        """Release the lock."""
-        ...
 
 
 class TidalSessionManager:
@@ -34,10 +24,10 @@ class TidalSessionManager:
         self,
         store: SessionStore,
         auth: AuthGateway,
-        lock: Callable[[], InterProcessLock],
+        lock: Callable[[], AbstractAsyncContextManager[None]],
         *,
         margin: timedelta = REFRESH_MARGIN,
-        now: Callable[[], datetime] = utcnow,
+        now: Now = utcnow,
     ) -> None:
         self._store = store
         self._auth = auth
@@ -80,9 +70,7 @@ class TidalSessionManager:
         return session
 
     async def _refresh_locked(self, session: TidalSession) -> TidalSession:
-        lock = self._lock()
-        await asyncio.to_thread(lock.acquire)
-        try:
+        async with self._lock():
             # Another process may have refreshed while this one waited for the lock.
             stored = await asyncio.to_thread(self._store.load)
             if stored is not None and stored.access_token != session.access_token:
@@ -94,7 +82,5 @@ class TidalSessionManager:
                 raise AuthRequiredError(f"The Tidal session expired; {LOGIN_HINT}")
 
             refreshed = await self._auth.refresh(session)
-            await asyncio.to_thread(self._store.save, refreshed)
+            await run_file_mutation(self._store.save, refreshed)
             return refreshed
-        finally:
-            lock.release()
