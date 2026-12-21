@@ -1,4 +1,6 @@
+import errno
 import json
+import os
 from datetime import date
 from pathlib import Path
 
@@ -6,7 +8,18 @@ import pytest
 
 from tests.services.fakes import NOW
 from uyerip.services.errors import StorageError
-from uyerip.services.library import apply_renames, recover, renames
+from uyerip.services.library import (
+    apply_renames,
+    clear_numbering,
+    ensure_publish_supported,
+    file_identity,
+    mark_numbering,
+    numbering_pending,
+    publish,
+    recover,
+    recovery_pending,
+    renames,
+)
 from uyerip.services.models import AlbumType, MediaIdentity, Quality
 
 
@@ -118,3 +131,89 @@ def test_recover_rejects_malformed_journal(tmp_path: Path, state: dict[str, obje
         recover(tmp_path)
 
     assert json.loads(journal.read_text()) == state
+
+
+def test_publish_preserves_occupied_target_and_numbering_checks_publication(tmp_path: Path) -> None:
+    part = tmp_path / ".part.flac"
+    target = tmp_path / "01. Song.flac"
+    part.write_text("staged")
+    mark_numbering(target, part)
+    target.write_text("unknown")
+
+    with pytest.raises(StorageError, match="Cannot publish"):
+        publish(part, target)
+
+    assert target.read_text() == "unknown"
+    assert part.read_text() == "staged"
+    assert not numbering_pending(tmp_path)
+
+    target.unlink()
+    publish(part, target)
+
+    assert target.read_text() == "staged"
+    assert not part.exists()
+    assert recovery_pending(tmp_path)
+    clear_numbering(tmp_path)
+    assert not recovery_pending(tmp_path)
+
+
+def test_publish_uses_exclusive_rename_without_hardlinks(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def fail_link(*args: object, **kwargs: object) -> None:
+        raise OSError(errno.ENOTSUP, "hardlinks unsupported")
+
+    monkeypatch.setattr(os, "link", fail_link)
+    part = tmp_path / ".part.flac"
+    target = tmp_path / "01. Song.flac"
+    part.write_text("first")
+
+    ensure_publish_supported(tmp_path)
+    publish(part, target)
+
+    assert target.read_text() == "first"
+    assert not part.exists()
+
+    expected = file_identity(target)
+    assert expected is not None
+    part.write_text("second")
+    ensure_publish_supported(tmp_path, replacement=True)
+    publish(part, target, expected)
+
+    assert target.read_text() == "second"
+    assert not part.exists()
+    assert not recovery_pending(tmp_path)
+
+
+def test_recover_replacement_restores_unverified_backup(tmp_path: Path) -> None:
+    target = tmp_path / "01. Song.flac"
+    part = tmp_path / ".part.flac"
+    backup = tmp_path / ".uyerip-backup-song"
+    journal = tmp_path / ".uyerip-replace.json"
+    target.write_text("original")
+    part.write_text("staged")
+    backup.write_text("external replacement")
+    journal.write_text(
+        json.dumps(
+            {
+                "target": target.name,
+                "backup": backup.name,
+                "old": file_identity(target),
+                "new": file_identity(part),
+            }
+        )
+    )
+
+    with pytest.raises(StorageError, match="Replacement conflict"):
+        recover(tmp_path)
+
+    assert target.read_text() == "original"
+    assert backup.read_text() == "external replacement"
+    assert journal.exists()
+
+    target.unlink()
+    recover(tmp_path)
+
+    assert target.read_text() == "external replacement"
+    assert not backup.exists()
+    assert not journal.exists()
