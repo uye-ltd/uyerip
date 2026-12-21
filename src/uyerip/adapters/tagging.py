@@ -361,7 +361,15 @@ class MutagenTagger:
 
 
 _IDENTITY_STRINGS: Final = ("track_id", "album_id", "source", "role")
-_IDENTITY_OPTIONAL_STRINGS: Final = ("release_date", "isrc", "codec", "profile", "placement")
+_IDENTITY_OPTIONAL_STRINGS: Final = (
+    "release_date",
+    "isrc",
+    "codec",
+    "profile",
+    "placement",
+    "layout_key",
+    "relative_placement",
+)
 _IDENTITY_OPTIONAL_INTS: Final = ("bit_depth", "sample_rate")
 
 
@@ -403,9 +411,31 @@ def read_identity(path: Path) -> MediaIdentity | None:
             codec=values.get("codec"),
             profile=values.get("profile"),
             placement=values.get("placement"),
+            layout_key=values.get("layout_key"),
+            relative_placement=values.get("relative_placement"),
+            legacy_naming=_legacy_naming(audio) if not values.get("relative_placement") else (),
         )
     except OSError, MutagenError, KeyError, IndexError, TypeError, ValueError:
         return None
+
+
+def _legacy_naming(audio: mutagen.FileType) -> tuple[tuple[str, str], ...]:
+    tags = audio.tags
+    if tags is None:
+        return ()
+    names = ("title", "artist", "albumartist", "album")
+    keys = (
+        ("TIT2", "TPE1", "TPE2", "TALB")
+        if isinstance(audio, MP3)
+        else ("\xa9nam", "\xa9ART", "aART", "\xa9alb")
+        if isinstance(audio, MP4)
+        else ("TITLE", "ARTIST", "ALBUMARTIST", "ALBUM")
+    )
+    fields = []
+    for name, key in zip(names, keys, strict=True):
+        if value := tags.get(key):
+            fields.append((name, str(value[0]) if isinstance(value, list) else str(value)))
+    return tuple(fields)
 
 
 def _valid_identity_types(values: dict[str, object]) -> bool:

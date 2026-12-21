@@ -1,11 +1,12 @@
 import asyncio
 import itertools
-import os
+import json
 import re
 from collections.abc import Callable
 from contextlib import AsyncExitStack
-from dataclasses import dataclass, replace
+from dataclasses import asdict, dataclass, replace
 from datetime import date
+from hashlib import sha256
 from pathlib import Path
 from typing import Final
 from uuid import uuid4
@@ -17,6 +18,7 @@ from uyerip.services.errors import (
     AssetNotReadyError,
     AuthRequiredError,
     DownloadIncompleteError,
+    InvalidInputError,
     JournalError,
     MediaError,
     NotStreamableError,
@@ -50,10 +52,14 @@ from uyerip.services.models import (
     TrackTags,
 )
 from uyerip.services.naming import (
+    STEM_RESERVE_BYTES,
+    LayoutOptions,
     NamingOptions,
     TrackPlacement,
+    component,
     layout_path,
     layout_source,
+    render,
     uses_disc_directory,
 )
 from uyerip.services.ports import (
@@ -181,6 +187,15 @@ def _profile(options: ConversionOptions) -> str:
     return f"c:{options.lossy_bitrate}"
 
 
+def _layout_key(layout: LayoutOptions, naming: NamingOptions) -> str:
+    values = json.dumps((asdict(layout), asdict(naming)), sort_keys=True)
+    return sha256(values.encode()).hexdigest()
+
+
+def _error_kind(error: BaseException) -> str:
+    return "OSError" if isinstance(error, OSError) else type(error).__name__
+
+
 class _Run:
     def __init__(self, request: DownloadRequest, ports: DownloadPorts, sink: ProgressSink) -> None:
         self._request_id = request.request_id
@@ -196,6 +211,8 @@ class _Run:
         self._covers: TaskCache[bytes] = TaskCache(max_done=COVER_CACHE_SIZE)
         self._cover_dirs: set[Path] = set()
         self._numbered: set[Path] = set()
+        self._blocked: dict[Path, BaseException] = {}
+        self._layout_key = _layout_key(request.options.layout, request.options.naming)
         self._planned_files: dict[Path, MediaIdentity] = {}
         self.moves: dict[Path, Path] = {}
 
@@ -253,27 +270,96 @@ class _Run:
                 group.create_task(self._track(index, job))
 
     async def _resolve_failed(self, index: int, outcome: TrackOutcome) -> None:
-        layout = self._options.layout
+        source = layout_source(outcome.source)
         if (
             outcome.ref.kind is ItemKind.TRACK
+            and source in {"track", "favorites:tracks"}
             and not self._options.force
-            and layout.enabled
-            and layout.track is None
-            and not layout.rules
         ):
-            matches = await self._local_direct(outcome.ref.id)
+            try:
+                matches = await self._local_direct(outcome.ref.id, source)
+            except (StorageError, OSError) as exc:
+                matches = ()
+                outcome = replace(outcome, warnings=(f"Cannot check local placement: {exc}",))
             if matches:
-                primary = matches[0]
                 outcome = replace(
                     outcome,
                     status=OutcomeStatus.SKIPPED,
-                    path=primary,
+                    path=matches[0],
                     extra_paths=matches[1:],
                     reason="already downloaded",
+                    error_kind=None,
                 )
         self._finish(index, outcome)
 
-    async def _local_direct(self, track_id: str) -> tuple[Path, ...]:
+    def _offline_location(self, path: Path, identity: MediaIdentity, source: str) -> bool:
+        if not self._matches_placement(path, identity):
+            return False
+        layout = self._options.layout
+        if identity.relative_placement is not None:
+            relative = Path(identity.relative_placement)
+            return (
+                identity.layout_key == self._layout_key
+                and (identity.source == source or not (layout.rules or layout.track))
+                and not relative.is_absolute()
+                and ".." not in relative.parts
+                and path.parent == self._root / relative.parent
+                and relative.name == identity.placement
+            )
+        if not layout.enabled or (layout.track is None and not layout.rules):
+            return layout.enabled and path.parent == self._root
+        return self._legacy_offline_location(path, identity, source)
+
+    def _legacy_offline_location(self, path: Path, identity: MediaIdentity, source: str) -> bool:
+        layout = self._options.layout
+        if identity.source != source:
+            return False
+        conditions = {
+            "source": source,
+            "ext": path.suffix[1:],
+            "codec": (identity.codec or "").upper(),
+            "quality": identity.quality.value,
+            "release_type": identity.release_type.value.lower(),
+            "playlist_layout": "",
+        }
+        template = layout.track
+        for rule in layout.rules:
+            if all(conditions.get(key) == value for key, value in rule.when if key != "multi_disc"):
+                if any(key == "multi_disc" for key, _ in rule.when):
+                    return False
+                template = rule.track
+                break
+        if template is None:
+            return False
+        release = identity.release_date
+        number = library.NUMBER.match(path.name)
+        fields: dict[str, str | int] = dict(identity.legacy_naming)
+        fields.update(
+            {
+                "ext": conditions["ext"],
+                "codec": conditions["codec"],
+                "quality": conditions["quality"],
+                "track_id": identity.track_id,
+                "album_id": identity.album_id,
+                "year": str(release.year) if release else "",
+                "date": release.isoformat() if release else "",
+                "isrc": identity.isrc or "",
+                "sequence": int(number[0]) if number else 0,
+            }
+        )
+        try:
+            parts = template.split("/")
+            naming = self._options.naming
+            directory = self._root.joinpath(
+                *(component(render(part, fields), naming) for part in parts[:-1])
+            )
+            stem = component(render(parts[-1], fields), naming, reserve=STEM_RESERVE_BYTES)
+        except InvalidInputError:
+            return False
+        actual = replace(identity, placement=f"{stem}{path.suffix}")
+        return path.parent == directory and self._matches_placement(path, actual)
+
+    async def _local_direct(self, track_id: str, source: str) -> tuple[Path, ...]:
         conversion = self._options.conversion
         roles = (
             ("original",)
@@ -284,16 +370,22 @@ class _Run:
                 else ("converted",)
             )
         )
+        layout = self._options.layout
+        candidates = (
+            await self._ports.run_blocking(self._library_files)
+            if layout.track or layout.rules or not layout.enabled
+            else library.entries(self._root)
+        )
         paths = []
         for role in roles:
-            for path in library.entries(self._root):
+            for path in candidates:
                 identity = self._identity(path)
                 if (
                     identity is None
                     or identity.track_id != track_id
                     or identity.role != role
                     or identity.source not in {"track", "favorites:tracks"}
-                    or not self._matches_placement(path, identity)
+                    or not self._offline_location(path, identity, source)
                     or (
                         self._options.strict_quality
                         and identity.quality is not self._options.quality
@@ -306,7 +398,10 @@ class _Run:
                     or (
                         role == "converted"
                         and conversion is not None
-                        and identity.profile != _profile(conversion)
+                        and (
+                            identity.profile != _profile(conversion)
+                            or identity.codec != conversion.codec.value.lower()
+                        )
                     )
                 ):
                     continue
@@ -320,6 +415,14 @@ class _Run:
             else:
                 return ()
         return tuple(paths)
+
+    def _library_files(self) -> tuple[Path, ...]:
+        return tuple(
+            path
+            for directory, _, _ in self._root.walk()
+            for path in library.entries(directory)
+            if not path.is_symlink() and path.is_file()
+        )
 
     async def _track(self, index: int, job: TrackJob) -> None:
         async with self._limit:
@@ -478,34 +581,70 @@ class _Run:
             job.quality if self._options.strict_quality else (job.planned_quality or job.quality)
         )
         extension = "flac" if planned is Quality.LOSSLESS else "m4a"
-        predicted = self._targets(job, planned, extension, "flac" if extension == "flac" else "aac")
+        codec = "flac" if extension == "flac" else "aac"
+        predicted = self._targets(job, planned, extension, codec)
         if self._options.dry_run:
             paths = tuple(self._plan(job, target, planned) for target in predicted)
             status = (
                 OutcomeStatus.SKIPPED if all(found for _, found in paths) else OutcomeStatus.PLANNED
             )
-            return self._outcome(job, status, tuple(target.path for target, _ in paths), planned)
-        for directory in sorted({target.path.parent.resolve() for target in predicted}, key=str):
-            if library.recovery_pending(directory):
-                async with library.lock_folder(directory, self._root):
-                    library.recover(directory)
-        if not self._options.force:
-            predicted = self._targets(
-                job, planned, extension, "flac" if extension == "flac" else "aac"
+            result = self._outcome(job, status, tuple(target.path for target, _ in paths), planned)
+            warnings = tuple(
+                f"Pending file recovery in {path}"
+                for path in sorted({target.path.parent for target in predicted})
+                if library.recovery_pending(path)
             )
+            return replace(result, warnings=warnings)
+
+        await self._recover_targets(predicted)
+        predicted = self._targets(job, planned, extension, codec)
+        if not self._options.force:
             existing = await self._ready(job, predicted, planned)
             if all(path is not None for path in existing):
                 return self._outcome(
                     job, OutcomeStatus.SKIPPED, tuple(path for path in existing if path), planned
                 )
+            local = await self._conversion_source(job)
+            if local is not None:
+                source, stream = local
+                targets = self._targets(job, stream.quality, stream.extension, _codec(stream.codec))
+                return await self._deliver(job, stream, targets, source=source)
         stream = await self._stream(job)
         targets = self._targets(job, stream.quality, stream.extension, _codec(stream.codec))
-        async with AsyncExitStack() as stack:
-            for directory in sorted({target.path.parent.resolve() for target in targets}, key=str):
-                await stack.enter_async_context(library.lock_folder(directory, self._root))
-                library.recover(directory)
-            targets = self._targets(job, stream.quality, stream.extension, _codec(stream.codec))
-            return await self._deliver(job, stream, targets)
+        return await self._deliver(job, stream, targets)
+
+    async def _recover_targets(self, targets: tuple[_Target, ...]) -> None:
+        for directory in sorted({target.path.parent.resolve() for target in targets}):
+            try:
+                if library.recovery_pending(directory):
+                    async with library.lock_folder(directory, self._root):
+                        library.recover(directory)
+                        if library.numbering_pending(directory):
+                            self._numbered.add(directory)
+                        else:
+                            library.clear_numbering(directory)
+            except (StorageError, OSError) as exc:
+                self._blocked[directory] = exc
+
+    async def _conversion_source(self, job: TrackJob) -> tuple[Path, StreamInfo] | None:
+        if self._options.conversion is None:
+            return None
+        qualities = (job.quality,) if self._options.strict_quality else job.quality.fallbacks()
+        for quality in qualities:
+            extension, codec = ("flac", "flac") if quality is Quality.LOSSLESS else ("m4a", "aac")
+            original = self._target(job, quality, extension, codec)
+            await self._recover_targets((original,))
+            [path] = await self._ready(job, (original,), quality)
+            if path is not None and (identity := self._identity(path)) is not None:
+                return path, StreamInfo(
+                    (),
+                    codec,
+                    extension,
+                    identity.quality,
+                    bit_depth=identity.bit_depth,
+                    sample_rate=identity.sample_rate,
+                )
+        return None
 
     def _plan(self, job: TrackJob, target: _Target, quality: Quality) -> tuple[_Target, bool]:
         target, matched = self._locate(target, job, quality)
@@ -520,6 +659,9 @@ class _Run:
     ) -> tuple[Path | None, ...]:
         ready: list[Path | None] = []
         for target in targets:
+            if target.path.parent.resolve() in self._blocked:
+                ready.append(None)
+                continue
             for path, identity in self._candidates(target, job):
                 if not self._matches_profile(target, identity, quality):
                     continue
@@ -564,6 +706,10 @@ class _Run:
             codec=target.codec,
             profile=target.profile,
             placement=target.nominal,
+            layout_key=self._layout_key,
+            relative_placement=str(
+                (target.path.parent.resolve() / target.nominal).relative_to(self._root)
+            ),
             bit_depth=stream.bit_depth if stream and target.role == "original" else None,
             sample_rate=stream.sample_rate if stream and target.role == "original" else None,
             isrc=job.track.isrc,
@@ -596,7 +742,12 @@ class _Run:
         raise NotStreamableError(reason)
 
     async def _deliver(
-        self, job: TrackJob, stream: StreamInfo, targets: tuple[_Target, ...]
+        self,
+        job: TrackJob,
+        stream: StreamInfo,
+        targets: tuple[_Target, ...],
+        *,
+        source: Path | None = None,
     ) -> TrackOutcome:
         flags = self._options.metadata
         cover, warnings = await self._embedded_cover(job)
@@ -609,32 +760,60 @@ class _Run:
             replaygain=flags.replaygain,
             exclude_tags=frozenset(flags.exclude_tags),
         )
-        ready = (
-            tuple(None for _ in targets)
-            if self._options.force
-            else await self._ready(job, targets, stream.quality)
-        )
         paths: list[Path] = []
-        source: Path | None = None
-        try:
-            for target, existing in zip(targets, ready, strict=True):
-                path = existing or await self._store(target, tags, source)
-                paths.append(path)
-                if target.role == "original":
-                    source = path
-        except FATAL_ERRORS:
-            raise
-        except (ServiceError, OSError) as exc:
-            result = self._outcome(job, OutcomeStatus.FAILED, tuple(paths), stream.quality)
-            return replace(result, reason=str(exc))
-        wrote = None in ready
+        wrote = False
+        failures: list[BaseException] = []
+        for target in targets:
+            try:
+                path, published = await self._process_target(target, tags, source)
+            except FATAL_ERRORS:
+                raise
+            except (ServiceError, OSError) as exc:
+                failures.append(exc)
+                continue
+            paths.append(path)
+            wrote |= published
+            if target.role == "original":
+                source = path
         if wrote and paths:
             cover_warning = await self._save_cover(job, paths[0])
             if cover_warning is not None:
                 warnings += (cover_warning,)
         status = OutcomeStatus.DOWNLOADED if wrote else OutcomeStatus.SKIPPED
         result = self._outcome(job, status, tuple(paths), stream.quality)
+        if failures:
+            return replace(
+                result,
+                status=OutcomeStatus.FAILED,
+                reason="; ".join(map(str, failures)),
+                error_kind=_error_kind(failures[0]),
+                warnings=warnings,
+            )
         return replace(result, warnings=warnings)
+
+    async def _process_target(
+        self, target: _Target, tags: TrackTags, source: Path | None
+    ) -> tuple[Path, bool]:
+        directory = target.path.parent.resolve()
+        if directory in self._blocked:
+            raise StorageError(str(self._blocked[directory]))
+        folders = {directory}
+        if source is not None and target.role == "converted":
+            folders.add(source.parent.resolve())
+        async with AsyncExitStack() as stack:
+            for folder in sorted(folders):
+                await stack.enter_async_context(library.lock_folder(folder, self._root))
+            library.recover(directory)
+            job, stream = tags.job, tags.stream
+            targets = self._targets(job, stream.quality, stream.extension, _codec(stream.codec))
+            target = next(item for item in targets if item.role == target.role)
+            if not self._options.force:
+                [ready] = await self._ready(job, (target,), stream.quality)
+                if ready is not None:
+                    return ready, False
+            if not stream.urls and target.role == "original":
+                raise MediaError(f"Local conversion source changed: {source}")
+            return await self._store(target, tags, source), True
 
     async def _store(self, target: _Target, tags: TrackTags, source: Path | None) -> Path:
         job, stream = tags.job, tags.stream
@@ -642,6 +821,19 @@ class _Run:
         if owned and not self._options.force:
             located = self._available(located, first=2)
             owned = False
+        expected = library.file_identity(located.path) if owned else None
+        if owned:
+            identity = self._identity(located.path)
+            if (
+                expected is None
+                or identity is None
+                or identity.track_id != job.track.id
+                or identity.role != located.role
+                or not self._matches_placement(located.path, identity)
+                or library.file_identity(located.path) != expected
+            ):
+                raise StorageError(f"Replacement target changed: {located.path}")
+        library.ensure_publish_supported(located.path.parent, replacement=owned)
         tags = replace(tags, identity=self._media_identity(job, located, stream.quality, stream))
         part = self._temporary(located.path)
         try:
@@ -649,7 +841,9 @@ class _Run:
                 await self._fetch(job, stream, part, tags)
             else:
                 await self._convert_part(tags, part, source)
-            await self._ports.run_blocking(self._publish, part, located.path, owned)
+            if self._uses_chronology(job, located) and not owned:
+                library.mark_numbering(located.path, part)
+            library.publish(part, located.path, expected)
         finally:
             part.unlink(missing_ok=True)
         if located.numbered and job.album.type is AlbumType.SINGLE and not owned:
@@ -676,14 +870,12 @@ class _Run:
             if temporary is not None:
                 temporary.unlink(missing_ok=True)
 
-    @staticmethod
-    def _publish(part: Path, target: Path, owned: bool) -> None:
-        with part.open("rb") as audio:
-            os.fsync(audio.fileno())
-        if owned:
-            os.replace(part, target)
-        else:
-            os.link(part, target, follow_symlinks=False)
+    def _uses_chronology(self, job: TrackJob, target: _Target) -> bool:
+        return (
+            self._options.layout.singles_numbering == "chronological"
+            and target.numbered
+            and job.album.type is AlbumType.SINGLE
+        )
 
     def _available(self, target: _Target, first: int = 1) -> _Target:
         nominal = target.path.with_name(target.nominal)
@@ -768,12 +960,17 @@ class _Run:
                     moves = await self._verified_renames(directory)
                     library.apply_renames(directory, moves)
                     self.moves.update(moves)
+                    library.clear_numbering(directory)
             except (StorageError, OSError) as exc:
                 index = next(self._order)
                 self._finish(
                     index,
                     TrackOutcome(
-                        self._refs[0], directory.name, OutcomeStatus.FAILED, reason=str(exc)
+                        self._refs[0],
+                        directory.name,
+                        OutcomeStatus.FAILED,
+                        reason=str(exc),
+                        error_kind=_error_kind(exc),
                     ),
                 )
 

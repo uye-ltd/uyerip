@@ -10,6 +10,7 @@ from tests.services.fakes import (
     NOW,
     PLAYLIST_ID,
     Harness,
+    ListSink,
     make_album,
     make_track,
 )
@@ -24,6 +25,7 @@ from uyerip.services.errors import (
     AssetNotReadyError,
     AuthRequiredError,
     DownloadIncompleteError,
+    JournalError,
     NotFoundError,
     PlaybackDeniedError,
     RunCancelledError,
@@ -39,6 +41,7 @@ from uyerip.services.jobs import (
     DownloadRequest,
     ItemResolved,
     MetadataOptions,
+    ProgressEvent,
     RunFinished,
     TrackFinished,
     TrackProgress,
@@ -949,3 +952,146 @@ async def test_force_preserves_existing_jpeg(
     assert report.downloaded == 2
     assert cover.read_bytes() == b"existing JPEG"
     assert len(harness.covers_saved) == 1
+
+
+async def test_force_preserves_destination_switched_during_fetch(
+    harness: Harness, options: DownloadOptions, tmp_path: Path
+) -> None:
+    track = ItemRef(ItemKind.TRACK, "1")
+    original = await run(harness, options, track)
+    path = original.outcomes[0].path
+    assert path is not None
+    harness.fetcher.started.clear()
+    gate = harness.fetcher.gate = asyncio.Event()
+    replacement = asyncio.create_task(run(harness, replace(options, force=True), track))
+
+    await harness.fetcher.started.wait()
+    try:
+        path.rename(path.with_suffix(".backup"))
+        path.write_bytes(b"external replacement")
+    finally:
+        gate.set()
+    await replacement
+
+    assert path.read_bytes() == b"external replacement"
+    assert not parts(tmp_path)
+
+
+async def test_missing_mp3_uses_verified_flac_with_no_available_stream(
+    harness: Harness, options: DownloadOptions
+) -> None:
+    track = ItemRef(ItemKind.TRACK, "1")
+    original = await run(harness, options, track)
+    flac = original.outcomes[0].path
+    assert flac is not None
+    harness.streams.allowed["1"] = set()
+    harness.streams.calls.clear()
+
+    report = await run(harness, replace(options, conversion=MP3_COPY), track)
+
+    assert report.downloaded == 1
+    assert report.outcomes[0].path == flac
+    assert report.outcomes[0].extra_paths == (flac.with_suffix(".mp3"),)
+    assert flac.with_suffix(".mp3").is_file()
+    assert not harness.streams.calls
+    assert harness.fetcher.fetched == ["1"]
+
+
+async def test_invalid_renumber_journal_only_blocks_its_own_disc(
+    harness: Harness, options: DownloadOptions, tmp_path: Path
+) -> None:
+    album = replace(make_album("40", "Double"), disctotal=2)
+    harness.catalog.add_album(
+        album, [make_track("41", album), replace(make_track("42", album), discnumber=2)]
+    )
+    broken = tmp_path / "Artist - 2020 - Double" / "Disc 1"
+    broken.mkdir(parents=True)
+    journal = broken / ".uyerip-renumber.json"
+    journal.write_text("invalid")
+
+    report = await run(harness, options, album.ref)
+
+    assert by_ref(report) == {
+        "track:41": OutcomeStatus.FAILED,
+        "track:42": OutcomeStatus.DOWNLOADED,
+    }
+    assert journal.read_text() == "invalid"
+
+
+async def test_retry_finishes_chronological_numbering_after_journal_error(
+    harness: Harness, options: DownloadOptions, tmp_path: Path
+) -> None:
+    later = replace(make_album("20"), type=AlbumType.SINGLE)
+    earlier = replace(make_album("30"), type=AlbumType.SINGLE, release_date=date(2019, 1, 1))
+    harness.catalog.add_album(later, [make_track("21", later)])
+    harness.catalog.add_album(earlier, [make_track("31", earlier)])
+    options = replace(
+        options, layout=LayoutOptions(enabled=True, singles_numbering="chronological")
+    )
+    await run(harness, options, later.ref)
+
+    class FailingSink(ListSink):
+        def emit(self, event: ProgressEvent) -> None:
+            super().emit(event)
+            if isinstance(event, TrackFinished):
+                raise JournalError("interrupted")
+
+    harness.sink = FailingSink()
+    with pytest.raises(JournalError, match="interrupted"):
+        await run(harness, options, earlier.ref)
+
+    harness.sink = ListSink()
+    report = await run(harness, options, earlier.ref)
+
+    directory = tmp_path / "Artist" / "Singles"
+    assert report.skipped == 1
+    assert report.outcomes[0].path == directory / "01. Song 31.flac"
+    assert (directory / "02. Song 21.flac").is_file()
+    assert harness.fetcher.fetched == ["21", "31"]
+
+
+async def test_custom_path_confirms_offline_track_until_manually_moved(
+    harness: Harness, options: DownloadOptions, tmp_path: Path
+) -> None:
+    options = replace(options, layout=LayoutOptions(enabled=True, track="Music/{ext}/{title}"))
+    ref = ItemRef(ItemKind.TRACK, "1")
+    report = await run(harness, options, ref)
+    path = report.outcomes[0].path
+    assert path is not None
+    harness.catalog.errors["get_track:1"] = NotFoundError("gone")
+
+    offline = await run(harness, options, ref)
+    path.rename(tmp_path / path.name)
+    moved = await run(harness, options, ref)
+
+    assert offline.outcomes[0].path == path
+    assert offline.skipped == 1
+    assert moved.failed == 1
+
+
+async def test_legacy_tagged_custom_file_requires_proof_of_current_path(
+    harness: Harness, options: DownloadOptions
+) -> None:
+    options = replace(options, layout=LayoutOptions(enabled=True, track="Music/{ext}/{title}"))
+    ref = ItemRef(ItemKind.TRACK, "1")
+    report = await run(harness, options, ref)
+    path = report.outcomes[0].path
+    assert path is not None
+    key = harness.tagger.file_key(path)
+    harness.tagger.identities[key] = replace(
+        harness.tagger.identities[key],
+        layout_key=None,
+        relative_placement=None,
+        legacy_naming=(("title", "Song 1"),),
+    )
+    harness.catalog.errors["get_track:1"] = NotFoundError("gone")
+
+    unchanged = await run(harness, options, ref)
+    renamed = await run(
+        harness,
+        replace(options, layout=replace(options.layout, track="Music/{ext}/New {title}")),
+        ref,
+    )
+
+    assert unchanged.skipped == 1
+    assert renamed.failed == 1
