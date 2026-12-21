@@ -310,7 +310,9 @@ class ArtworkSettings(BaseModel):
     embed_px: int = Field(
         default=1280, description="Embedded cover size in pixels: 80, 160, 320, 640, or 1280"
     )
-    save: bool = Field(default=True, description="Save the cover next to the tracks")
+    save: bool = Field(
+        default=True, description="Save a separate JPEG in the built-in release folder"
+    )
     save_px: int = Field(
         default=1280, description="Saved cover size in pixels: 80, 160, 320, 640, or 1280"
     )

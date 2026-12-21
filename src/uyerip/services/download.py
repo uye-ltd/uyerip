@@ -814,21 +814,39 @@ class _Run:
 
     async def _save_cover(self, job: TrackJob, audio: Path) -> str | None:
         artwork = self._options.artwork
-        directory = cover_directory(replace(job, directory=audio.parent), self._options.naming)
-        if job.source is not None and layout_source(job.source) in {"track", "favorites:tracks"}:
+        layout = self._options.layout
+        naming = self._options.naming
+        if (
+            not artwork.save
+            or job.cover_id is None
+            or layout.track is not None
+            or layout.rules
+            or naming.album_folder != NamingOptions().album_folder
+            or job.album.type is AlbumType.SINGLE
+            or layout_source(job.source) in {"track", "favorites:tracks"}
+        ):
             return None
-        if not artwork.save or job.cover_id is None or directory is None:
+        directory = cover_directory(replace(job, directory=audio.parent), naming)
+        if directory is None or directory in self._cover_dirs:
             return None
-        if directory in self._cover_dirs:
-            return None
-        self._cover_dirs.add(directory)
-
         path = directory / artwork.file_name
-        if path.exists() and not self._options.force:
-            return None
+        invalid = None
+        if path.suffix.lower() not in {".jpg", ".jpeg"}:
+            invalid = "the cover name must have a JPEG extension"
+        elif not directory.resolve().is_relative_to(self._root):
+            invalid = "the cover directory escapes the download root"
+        if invalid is not None:
+            return f"Cover not saved: {invalid}"
+        self._cover_dirs.add(directory)
+        if library.file_identity(path) is not None:
+            return f"Cover not saved: {path} already exists" if self._options.force else None
+        part = self._temporary(path)
         try:
             data = await self._cover(job.cover_id, artwork.save_px)
-            await self._ports.run_blocking(self._ports.save_cover, data, path)
+            await self._ports.run_blocking(self._ports.save_cover, data, part)
+            library.publish(part, path)
         except (ServiceError, OSError) as error:
             return f"Cover not saved: {error}"
+        finally:
+            part.unlink(missing_ok=True)
         return None

@@ -118,7 +118,8 @@ async def test_album_happy_path(harness: Harness, options: DownloadOptions, tmp_
     tags = harness.tagger.written["1", ".flac"]
     assert (tags.cover, tags.lyrics, tags.replaygain) == (b"jpeg:cover-10:1280", LYRICS, True)
     assert harness.tagger.written["2", ".flac"].lyrics is None
-    assert harness.covers_saved == [album_dir / "cover.jpg"]
+    assert len(harness.covers_saved) == 1
+    assert (album_dir / "cover.jpg").read_bytes() == b"jpeg:cover-10:1280"
     assert [type(event) for event in harness.sink.events[:1]] == [ItemResolved]
     assert harness.sink.of(ItemResolved)[0].track_count == 2
     assert len(harness.sink.of(TrackStarted)) == len(harness.sink.of(TrackFinished)) == 2
@@ -892,3 +893,59 @@ async def test_chronological_preserves_unreadable_owned_single(
     assert not actual.renames
     assert old.stat().st_ino == inode
     assert actual.outcomes[0].path == directory / "02. Song 31.flac"
+
+
+async def test_custom_flat_multidisc_does_not_save_cover_outside_root(
+    harness: Harness, options: DownloadOptions, tmp_path: Path
+) -> None:
+    root = tmp_path / "music"
+    album = replace(make_album("40", "Double"), disctotal=2)
+    harness.catalog.add_album(
+        album, [make_track("41", album), replace(make_track("42", album), discnumber=2)]
+    )
+
+    report = await run(
+        harness,
+        replace(options, output_dir=root, layout=LayoutOptions(enabled=True, track="{title}")),
+        album.ref,
+    )
+
+    assert report.downloaded == 2
+    assert files(root) == ["Song 41.flac", "Song 42.flac"]
+    assert not (root.parent / "cover.jpg").exists()
+    assert not harness.covers_saved
+
+
+async def test_forced_cover_with_audio_name_preserves_audio(
+    harness: Harness, options: DownloadOptions
+) -> None:
+    first = await run(harness, options)
+    audio = first.outcomes[0].path
+    assert audio is not None
+    original = audio.read_bytes()
+
+    report = await run(
+        harness, replace(options, force=True, artwork=ArtworkOptions(file_name=audio.name))
+    )
+
+    assert report.downloaded == 2
+    assert audio.read_bytes() == original
+    assert all(
+        "Cover not saved: the cover name must have a JPEG extension" in outcome.warnings
+        for outcome in report.outcomes
+    )
+    assert len(harness.covers_saved) == 1
+
+
+async def test_force_preserves_existing_jpeg(
+    harness: Harness, options: DownloadOptions, tmp_path: Path
+) -> None:
+    await run(harness, options)
+    cover = tmp_path / ALBUM_DIR / "cover.jpg"
+    cover.write_bytes(b"existing JPEG")
+
+    report = await run(harness, replace(options, force=True))
+
+    assert report.downloaded == 2
+    assert cover.read_bytes() == b"existing JPEG"
+    assert len(harness.covers_saved) == 1
