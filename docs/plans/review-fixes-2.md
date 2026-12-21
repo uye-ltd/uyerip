@@ -50,7 +50,7 @@ Copy this file to `docs/plans/review-fixes-2.md` and work from it there.
 | # | Stage | Model | Status |
 | --- | --- | --- | --- |
 | 1 | Session and auth: B1, B2, B3 | sonnet | done |
-| 2 | Worker isolates transport errors: B4 | sonnet | pending |
+| 2 | Worker isolates transport errors: B4 | sonnet | done |
 | 3 | `downloads.verify_existing` setting: P1 | sonnet | pending |
 | 4 | Internal names in the adapter, batched history reads: A1, P2 | sonnet | pending |
 | 5 | Incremental playlist resolution: P3 | opus | pending |
@@ -175,3 +175,9 @@ Copy this file to `docs/plans/review-fixes-2.md` and work from it there.
 - Desktop import loads storage in a worker thread and reports scan and read errors as `AuthRequiredError` with the affected path.
 - The auth use cases take async mutation callables backed by `save_locked` and `clear_locked`. The store keeps its synchronous methods for refresh, which already holds the lock. The shared mutation helper returns the unlink result.
 - Five regression cases failed before the fix. The focused service, adapter and runtime suite passed all 55 tests after the fix. `uv run poe check` passed all 814 tests with 97.95% coverage. `uv run --group docs properdocs build --strict` passed.
+
+### 2026-12-21 — Stage 2
+
+- The worker isolates publish, ack, and nack exceptions and counts each failed call in `WorkerStats.transport_errors`. Disposition counters record successful calls. A failed publication requeues the job, including when publishing a request failure report. Job source errors still propagate.
+- Five transport regression cases failed before the fix. All 11 worker tests passed after the fix, including the job source error check.
+- `uv run poe check` passed all 820 tests with 97.94% coverage. `uv run --group docs properdocs build --strict` passed. No deviations from the stage requirements.

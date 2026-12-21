@@ -143,3 +143,62 @@ async def test_source_end_stops_serving() -> None:
     stats = await serve(Source([Handle("ok")]), execute, Reports(), EventToken(), FakeClock())
 
     assert stats == WorkerStats(acked=1)
+
+
+@pytest.mark.parametrize(
+    ("request_id", "operation", "nack_fails", "expected"),
+    [
+        ("ok", "ack", False, (1, 0)),
+        ("ok", "publish", False, (1, 1)),
+        ("invalid", "publish", False, (1, 1)),
+        ("ok", "publish", True, (2, 0)),
+        ("api", "nack", True, (1, 0)),
+    ],
+)
+async def test_transport_error_is_isolated(
+    request_id: str,
+    operation: str,
+    nack_fails: bool,
+    expected: tuple[int, int],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    failed, later = Handle(request_id), Handle("ok")
+    reports = Reports()
+
+    async def fail_ack() -> None:
+        raise OSError("ack failed")
+
+    async def fail_nack(*, requeue: bool) -> None:
+        assert requeue
+        raise OSError("nack failed")
+
+    publish = reports.publish
+
+    async def fail_publish_once(report: RunReport) -> None:
+        monkeypatch.setattr(reports, "publish", publish)
+        raise OSError("publish failed")
+
+    if operation == "ack":
+        monkeypatch.setattr(failed, "ack", fail_ack)
+    if nack_fails:
+        monkeypatch.setattr(failed, "nack", fail_nack)
+    if operation == "publish":
+        monkeypatch.setattr(reports, "publish", fail_publish_once)
+
+    stats = await serve(Source([failed, later]), execute, reports, EventToken(), FakeClock())
+
+    errors, requeued = expected
+    assert later.acked
+    assert not failed.acked
+    assert failed.requeue is (True if requeued else None)
+    assert stats == WorkerStats(acked=1, requeued=requeued, transport_errors=errors)
+
+
+async def test_source_error_stops_serving() -> None:
+    class BrokenSource:
+        async def __aiter__(self) -> AsyncIterator[ports.JobHandle]:
+            yield Handle("ok")
+            raise OSError("source failed")
+
+    with pytest.raises(OSError, match="source failed"):
+        await serve(BrokenSource(), execute, Reports(), EventToken(), FakeClock())
