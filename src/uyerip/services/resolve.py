@@ -7,7 +7,7 @@ from pathlib import Path
 from typing import Any, Final
 
 from uyerip.services.concurrency import TaskCache, first_error, gather_all
-from uyerip.services.errors import NotFoundError, NotStreamableError, TidalApiError
+from uyerip.services.errors import NotFoundError, NotStreamableError, TidalApiError, error_kind
 from uyerip.services.jobs import DownloadOptions
 from uyerip.services.models import (
     Album,
@@ -22,6 +22,7 @@ from uyerip.services.models import (
     Track,
     TrackJob,
     TrackOutcome,
+    quality_format,
 )
 from uyerip.services.naming import (
     TrackPlacement,
@@ -82,9 +83,8 @@ def _album_rank(album: Album) -> tuple[int, int, str]:
 def failed_outcome(ref: ItemRef, title: str, error: BaseException, source: ItemRef) -> TrackOutcome:
     """Failed outcome with the error message as the reason."""
     reason = str(error) or type(error).__name__
-    kind = "OSError" if isinstance(error, OSError) else type(error).__name__
     return TrackOutcome(
-        ref, title, OutcomeStatus.FAILED, reason=reason, source=source, error_kind=kind
+        ref, title, OutcomeStatus.FAILED, reason=reason, source=source, error_kind=error_kind(error)
     )
 
 
@@ -303,13 +303,15 @@ class Resolver:
         options = self._options
         reserve = self._copy_suffix_reserve()
         if options.layout.enabled:
+            extension, codec = quality_format(quality)
             path, _ = layout_path(
                 self._root,
                 placement,
                 options.naming,
                 options.layout,
                 source=layout_source(source),
-                extension="flac" if quality is Quality.LOSSLESS else "m4a",
+                extension=extension,
+                codec=codec,
                 reserve=reserve,
             )
             return path.parent, path.name

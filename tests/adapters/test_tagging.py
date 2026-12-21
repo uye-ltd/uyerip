@@ -1,4 +1,5 @@
 import io
+import json
 from collections.abc import Callable
 from dataclasses import replace
 from datetime import UTC, date, datetime
@@ -15,7 +16,15 @@ from PIL import Image
 
 from uyerip.adapters.tagging import MutagenTagger, canonical_names, collect_fields, read_identity
 from uyerip.services.errors import MediaError
-from uyerip.services.models import AlbumType, Credits, Lyrics, MediaIdentity, Quality, TrackTags
+from uyerip.services.models import (
+    AlbumType,
+    Credits,
+    Lyrics,
+    MediaIdentity,
+    MediaRole,
+    Quality,
+    TrackTags,
+)
 
 type MakeTags = Callable[..., TrackTags]
 type AudioCopy = Callable[[str], Path]
@@ -273,7 +282,7 @@ def test_identity_roundtrip(extension: str, audio_copy: AudioCopy, make_tags: Ma
         source="tidal",
         saved_at=datetime(2026, 1, 1, tzinfo=UTC),
         quality=Quality.LOSSLESS,
-        role="album",
+        role=MediaRole.ORIGINAL,
         numbered=True,
         bit_depth=16,
         sample_rate=44100,
@@ -302,6 +311,27 @@ def test_read_identity_ignores_invalid_metadata(value: str, audio_copy: AudioCop
     path = audio_copy("track.flac")
     audio = FLAC(path)
     audio["UYERIP"] = value
+    audio.save()
+
+    assert read_identity(path) is None
+
+
+def test_read_identity_ignores_unknown_role(audio_copy: AudioCopy) -> None:
+    path = audio_copy("track.flac")
+    audio = FLAC(path)
+    audio["UYERIP"] = json.dumps(
+        {
+            "track_id": "10",
+            "album_id": "20",
+            "release_type": "ALBUM",
+            "release_date": None,
+            "source": "album:20",
+            "saved_at": "2026-01-01T00:00:00+00:00",
+            "quality": "LOSSLESS",
+            "role": "unknown",
+            "numbered": False,
+        }
+    )
     audio.save()
 
     assert read_identity(path) is None

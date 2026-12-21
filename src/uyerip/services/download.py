@@ -27,6 +27,7 @@ from uyerip.services.errors import (
     ServiceError,
     StorageError,
     ToolMissingError,
+    error_kind,
 )
 from uyerip.services.jobs import (
     ConversionMode,
@@ -41,8 +42,10 @@ from uyerip.services.jobs import (
 from uyerip.services.models import (
     AlbumType,
     ItemKind,
+    ItemRef,
     Lyrics,
     MediaIdentity,
+    MediaRole,
     OutcomeStatus,
     Quality,
     RunReport,
@@ -50,8 +53,10 @@ from uyerip.services.models import (
     TrackJob,
     TrackOutcome,
     TrackTags,
+    quality_format,
 )
 from uyerip.services.naming import (
+    DIRECT_SOURCES,
     STEM_RESERVE_BYTES,
     LayoutOptions,
     NamingOptions,
@@ -60,6 +65,7 @@ from uyerip.services.naming import (
     layout_path,
     layout_source,
     render,
+    select_template,
     uses_disc_directory,
 )
 from uyerip.services.ports import (
@@ -77,7 +83,6 @@ from uyerip.services.ports import (
 )
 from uyerip.services.resolve import ITEM_ERRORS, ResolvedItem, Resolver, failed_outcome
 
-PART_MARK: Final = ".part"
 PROGRESS_STEP_BYTES: Final = 512 * 1024
 COVER_CACHE_SIZE: Final = 32
 PLAYBACK_DENIED: Final = (
@@ -109,14 +114,9 @@ class _Target:
     path: Path
     nominal: str
     codec: str
-    role: str
+    role: MediaRole
     numbered: bool
     profile: str | None = None
-
-
-def part_path(path: Path) -> Path:
-    """Temporary file for `path`; it keeps the suffix because taggers detect formats by it."""
-    return path.with_name(f"{path.stem}{PART_MARK}{path.suffix}")
 
 
 def conversion_target(source: Path, options: ConversionOptions) -> Path:
@@ -192,8 +192,8 @@ def _layout_key(layout: LayoutOptions, naming: NamingOptions) -> str:
     return sha256(values.encode()).hexdigest()
 
 
-def _error_kind(error: BaseException) -> str:
-    return "OSError" if isinstance(error, OSError) else type(error).__name__
+def _placement_pattern(stem: str, suffix: str) -> re.Pattern[str]:
+    return re.compile(rf"{re.escape(stem)}(?: \([0-9]+\))?{re.escape(suffix)}", re.IGNORECASE)
 
 
 class _Run:
@@ -210,7 +210,9 @@ class _Run:
         self._outcomes: dict[int, TrackOutcome] = {}
         self._covers: TaskCache[bytes] = TaskCache(max_done=COVER_CACHE_SIZE)
         self._cover_dirs: set[Path] = set()
-        self._numbered: set[Path] = set()
+        self._cover_locks: dict[Path, asyncio.Lock] = {}
+        self._cover_warnings: set[tuple[Path, str]] = set()
+        self._numbered: dict[Path, ItemRef] = {}
         self._blocked: dict[Path, BaseException] = {}
         self._layout_key = _layout_key(request.options.layout, request.options.naming)
         self._planned_files: dict[Path, MediaIdentity] = {}
@@ -259,12 +261,12 @@ class _Run:
             group.create_task(self._resolve_failed(next(self._order), outcome))
         for job in item.jobs:
             index = next(self._order)
-            layout = self._options.layout
-            if layout.enabled and (
-                job.album.type is AlbumType.SINGLE
-                or "{sequence" in (layout.track or "")
-                or any("{sequence" in rule.track for rule in layout.rules)
-            ):
+            try:
+                targets = self._planned_targets(job, assign_sequence=False)
+            except ServiceError, OSError:
+                # _track records planning failures as outcomes.
+                targets = ()
+            if any(target.numbered for target in targets):
                 numbered.append((index, job))
             else:
                 group.create_task(self._track(index, job))
@@ -273,7 +275,7 @@ class _Run:
         source = layout_source(outcome.source)
         if (
             outcome.ref.kind is ItemKind.TRACK
-            and source in {"track", "favorites:tracks"}
+            and source in DIRECT_SOURCES
             and not self._options.force
         ):
             try:
@@ -322,13 +324,7 @@ class _Run:
             "release_type": identity.release_type.value.lower(),
             "playlist_layout": "",
         }
-        template = layout.track
-        for rule in layout.rules:
-            if all(conditions.get(key) == value for key, value in rule.when if key != "multi_disc"):
-                if any(key == "multi_disc" for key, _ in rule.when):
-                    return False
-                template = rule.track
-                break
+        template = select_template(layout, conditions)
         if template is None:
             return False
         release = identity.release_date
@@ -362,12 +358,12 @@ class _Run:
     async def _local_direct(self, track_id: str, source: str) -> tuple[Path, ...]:
         conversion = self._options.conversion
         roles = (
-            ("original",)
+            (MediaRole.ORIGINAL,)
             if conversion is None
             else (
-                ("original", "converted")
+                (MediaRole.ORIGINAL, MediaRole.CONVERTED)
                 if conversion.mode is ConversionMode.COPY
-                else ("converted",)
+                else (MediaRole.CONVERTED,)
             )
         )
         layout = self._options.layout
@@ -384,19 +380,19 @@ class _Run:
                     identity is None
                     or identity.track_id != track_id
                     or identity.role != role
-                    or identity.source not in {"track", "favorites:tracks"}
+                    or identity.source not in DIRECT_SOURCES
                     or not self._offline_location(path, identity, source)
                     or (
                         self._options.strict_quality
                         and identity.quality is not self._options.quality
                     )
                     or (
-                        role == "original"
+                        role == MediaRole.ORIGINAL
                         and self._options.require_flac
                         and identity.codec != "flac"
                     )
                     or (
-                        role == "converted"
+                        role == MediaRole.CONVERTED
                         and conversion is not None
                         and (
                             identity.profile != _profile(conversion)
@@ -461,16 +457,17 @@ class _Run:
         self,
         job: TrackJob,
         quality: Quality,
-        extension: str,
-        codec: str,
+        media_format: tuple[str, str],
         *,
         converted: bool = False,
+        assign_sequence: bool = True,
     ) -> _Target:
+        extension, codec = media_format
         layout = self._options.layout
         profile = (
             _profile(self._options.conversion) if converted and self._options.conversion else None
         )
-        role = "converted" if converted else "original"
+        role = MediaRole.CONVERTED if converted else MediaRole.ORIGINAL
         source = layout_source(job.source)
         if layout.enabled:
             placement = TrackPlacement(
@@ -486,7 +483,7 @@ class _Run:
             stem, numbered = layout_path(
                 root, placement, naming, layout, source=source, extension=extension, codec=codec
             )
-            if numbered:
+            if numbered and assign_sequence:
                 stem, _ = layout_path(
                     root,
                     placement,
@@ -512,14 +509,10 @@ class _Run:
             nominal = nominal.lstrip("0123456789")
             current = current.lstrip("0123456789")
         base = Path(nominal)
-        pattern = rf"{re.escape(base.stem)}(?: \([0-9]+\))?{re.escape(base.suffix)}"
-        return re.fullmatch(pattern, current, flags=re.IGNORECASE) is not None
+        return _placement_pattern(base.stem, base.suffix).fullmatch(current) is not None
 
     def _candidates(self, target: _Target, job: TrackJob) -> tuple[tuple[Path, MediaIdentity], ...]:
-        pattern = re.compile(
-            rf"{re.escape(target.path.stem)}(?: \([0-9]+\))?{re.escape(target.path.suffix)}",
-            re.IGNORECASE,
-        )
+        pattern = _placement_pattern(target.path.stem, target.path.suffix)
         candidates = []
         for existing in self._folder_entries(target.path.parent).values():
             if pattern.fullmatch(existing.name) is None:
@@ -560,14 +553,24 @@ class _Run:
         )
 
     def _targets(
-        self, job: TrackJob, quality: Quality, extension: str, codec: str
+        self,
+        job: TrackJob,
+        quality: Quality,
+        extension: str,
+        codec: str,
+        *,
+        assign_sequence: bool = True,
     ) -> tuple[_Target, ...]:
-        original = self._target(job, quality, extension, codec)
+        original = self._target(job, quality, (extension, codec), assign_sequence=assign_sequence)
         conversion = self._options.conversion
         if conversion is None:
             return (original,)
         final = self._target(
-            job, quality, conversion.codec.extension, conversion.codec.value.lower(), converted=True
+            job,
+            quality,
+            (conversion.codec.extension, conversion.codec.value.lower()),
+            converted=True,
+            assign_sequence=assign_sequence,
         )
         if conversion.mode is ConversionMode.REPLACE:
             return (final,)
@@ -576,13 +579,19 @@ class _Run:
             final = replace(final, path=path, nominal=path.name)
         return original, final
 
+    def _planned_quality(self, job: TrackJob) -> Quality:
+        return job.quality if self._options.strict_quality else (job.planned_quality or job.quality)
+
+    def _planned_targets(
+        self, job: TrackJob, *, assign_sequence: bool = True
+    ) -> tuple[_Target, ...]:
+        quality = self._planned_quality(job)
+        extension, codec = quality_format(quality)
+        return self._targets(job, quality, extension, codec, assign_sequence=assign_sequence)
+
     async def _process(self, job: TrackJob) -> TrackOutcome:
-        planned = (
-            job.quality if self._options.strict_quality else (job.planned_quality or job.quality)
-        )
-        extension = "flac" if planned is Quality.LOSSLESS else "m4a"
-        codec = "flac" if extension == "flac" else "aac"
-        predicted = self._targets(job, planned, extension, codec)
+        planned = self._planned_quality(job)
+        predicted = self._planned_targets(job)
         if self._options.dry_run:
             paths = tuple(self._plan(job, target, planned) for target in predicted)
             status = (
@@ -596,8 +605,8 @@ class _Run:
             )
             return replace(result, warnings=warnings)
 
-        await self._recover_targets(predicted)
-        predicted = self._targets(job, planned, extension, codec)
+        await self._recover_targets(job, predicted)
+        predicted = self._planned_targets(job)
         if not self._options.force:
             existing = await self._ready(job, predicted, planned)
             if all(path is not None for path in existing):
@@ -613,14 +622,14 @@ class _Run:
         targets = self._targets(job, stream.quality, stream.extension, _codec(stream.codec))
         return await self._deliver(job, stream, targets)
 
-    async def _recover_targets(self, targets: tuple[_Target, ...]) -> None:
+    async def _recover_targets(self, job: TrackJob, targets: tuple[_Target, ...]) -> None:
         for directory in sorted({target.path.parent.resolve() for target in targets}):
             try:
                 if library.recovery_pending(directory):
                     async with library.lock_folder(directory, self._root):
                         library.recover(directory)
                         if library.numbering_pending(directory):
-                            self._numbered.add(directory)
+                            self._numbered.setdefault(directory, job.source or job.ref)
                         else:
                             library.clear_numbering(directory)
             except (StorageError, OSError) as exc:
@@ -631,9 +640,9 @@ class _Run:
             return None
         qualities = (job.quality,) if self._options.strict_quality else job.quality.fallbacks()
         for quality in qualities:
-            extension, codec = ("flac", "flac") if quality is Quality.LOSSLESS else ("m4a", "aac")
-            original = self._target(job, quality, extension, codec)
-            await self._recover_targets((original,))
+            extension, codec = quality_format(quality)
+            original = self._target(job, quality, (extension, codec))
+            await self._recover_targets(job, (original,))
             [path] = await self._ready(job, (original,), quality)
             if path is not None and (identity := self._identity(path)) is not None:
                 return path, StreamInfo(
@@ -651,7 +660,7 @@ class _Run:
         if not matched or self._options.force:
             self._planned_files[target.path] = self._media_identity(job, target, quality)
             if target.numbered and job.album.type is AlbumType.SINGLE and not matched:
-                self._numbered.add(target.path.parent)
+                self._numbered.setdefault(target.path.parent, job.source or job.ref)
         return target, matched and not self._options.force
 
     async def _ready(
@@ -710,8 +719,10 @@ class _Run:
             relative_placement=str(
                 (target.path.parent.resolve() / target.nominal).relative_to(self._root)
             ),
-            bit_depth=stream.bit_depth if stream and target.role == "original" else None,
-            sample_rate=stream.sample_rate if stream and target.role == "original" else None,
+            bit_depth=stream.bit_depth if stream and target.role == MediaRole.ORIGINAL else None,
+            sample_rate=stream.sample_rate
+            if stream and target.role == MediaRole.ORIGINAL
+            else None,
             isrc=job.track.isrc,
         )
 
@@ -773,7 +784,7 @@ class _Run:
                 continue
             paths.append(path)
             wrote |= published
-            if target.role == "original":
+            if target.role == MediaRole.ORIGINAL:
                 source = path
         if wrote and paths:
             cover_warning = await self._save_cover(job, paths[0])
@@ -786,7 +797,7 @@ class _Run:
                 result,
                 status=OutcomeStatus.FAILED,
                 reason="; ".join(map(str, failures)),
-                error_kind=_error_kind(failures[0]),
+                error_kind=error_kind(failures[0]),
                 warnings=warnings,
             )
         return replace(result, warnings=warnings)
@@ -798,7 +809,7 @@ class _Run:
         if directory in self._blocked:
             raise StorageError(str(self._blocked[directory]))
         folders = {directory}
-        if source is not None and target.role == "converted":
+        if source is not None and target.role == MediaRole.CONVERTED:
             folders.add(source.parent.resolve())
         async with AsyncExitStack() as stack:
             for folder in sorted(folders):
@@ -811,7 +822,7 @@ class _Run:
                 [ready] = await self._ready(job, (target,), stream.quality)
                 if ready is not None:
                     return ready, False
-            if not stream.urls and target.role == "original":
+            if not stream.urls and target.role == MediaRole.ORIGINAL:
                 raise MediaError(f"Local conversion source changed: {source}")
             return await self._store(target, tags, source), True
 
@@ -837,7 +848,7 @@ class _Run:
         tags = replace(tags, identity=self._media_identity(job, located, stream.quality, stream))
         part = self._temporary(located.path)
         try:
-            if located.role == "original":
+            if located.role == MediaRole.ORIGINAL:
                 await self._fetch(job, stream, part, tags)
             else:
                 await self._convert_part(tags, part, source)
@@ -847,7 +858,7 @@ class _Run:
         finally:
             part.unlink(missing_ok=True)
         if located.numbered and job.album.type is AlbumType.SINGLE and not owned:
-            self._numbered.add(located.path.parent)
+            self._numbered.setdefault(located.path.parent, job.source or job.ref)
         return located.path
 
     async def _convert_part(self, tags: TrackTags, part: Path, source: Path | None) -> None:
@@ -856,7 +867,7 @@ class _Run:
         if conversion is None:
             raise MediaError("No conversion profile for the output")
         if source is None and not self._options.force:
-            original = self._target(job, stream.quality, stream.extension, _codec(stream.codec))
+            original = self._target(job, stream.quality, (stream.extension, _codec(stream.codec)))
             [source] = await self._ready(job, (original,), stream.quality)
         temporary = None
         try:
@@ -945,7 +956,7 @@ class _Run:
     async def _renumber(self) -> None:
         if self._options.layout.singles_numbering != "chronological":
             return
-        for directory in sorted(self._numbered):
+        for directory, ref in sorted(self._numbered.items()):
             if self._options.dry_run:
                 entries = {
                     path: identity
@@ -966,11 +977,11 @@ class _Run:
                 self._finish(
                     index,
                     TrackOutcome(
-                        self._refs[0],
+                        ref,
                         directory.name,
                         OutcomeStatus.FAILED,
                         reason=str(exc),
-                        error_kind=_error_kind(exc),
+                        error_kind=error_kind(exc),
                     ),
                 )
 
@@ -1020,7 +1031,7 @@ class _Run:
             or layout.rules
             or naming.album_folder != NamingOptions().album_folder
             or job.album.type is AlbumType.SINGLE
-            or layout_source(job.source) in {"track", "favorites:tracks"}
+            or layout_source(job.source) in DIRECT_SOURCES
         ):
             return None
         directory = cover_directory(replace(job, directory=audio.parent), naming)
@@ -1034,16 +1045,34 @@ class _Run:
             invalid = "the cover directory escapes the download root"
         if invalid is not None:
             return f"Cover not saved: {invalid}"
-        self._cover_dirs.add(directory)
+        async with self._cover_locks.setdefault(directory, asyncio.Lock()):
+            if directory in self._cover_dirs:
+                return None
+            return await self._publish_cover(job.cover_id, path)
+
+    async def _publish_cover(self, cover_id: str, path: Path) -> str | None:
+        directory = path.parent
+        size_px = self._options.artwork.save_px
         if library.file_identity(path) is not None:
-            return f"Cover not saved: {path} already exists" if self._options.force else None
+            if self._options.force:
+                return self._cover_warning(directory, f"{path} already exists")
+            return None
         part = self._temporary(path)
         try:
-            data = await self._cover(job.cover_id, artwork.save_px)
+            data = await self._cover(cover_id, size_px)
             await self._ports.run_blocking(self._ports.save_cover, data, part)
             library.publish(part, path)
+            self._cover_dirs.add(directory)
         except (ServiceError, OSError) as error:
-            return f"Cover not saved: {error}"
+            self._covers.discard_failed(f"{cover_id}:{size_px}")
+            return self._cover_warning(directory, str(error))
         finally:
             part.unlink(missing_ok=True)
         return None
+
+    def _cover_warning(self, directory: Path, reason: str) -> str | None:
+        key = (directory, reason)
+        if key in self._cover_warnings:
+            return None
+        self._cover_warnings.add(key)
+        return f"Cover not saved: {reason}"

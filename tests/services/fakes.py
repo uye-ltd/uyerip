@@ -200,11 +200,14 @@ class FakeFetcher:
         self.chunks = 1
         self.in_flight = 0
         self.max_in_flight = 0
+        self.overlapping = asyncio.Event()
         self.fetched: list[str] = []
 
     async def fetch(self, stream: StreamInfo, dest_part: Path, on_bytes: ByteProgress) -> None:
         self.in_flight += 1
         self.max_in_flight = max(self.max_in_flight, self.in_flight)
+        if self.in_flight > 1:
+            self.overlapping.set()
         try:
             data = stream.urls[0].encode()
             write_file(dest_part, data)
@@ -223,6 +226,7 @@ class FakeFetcher:
 class FakeArtwork:
     def __init__(self) -> None:
         self.error: BaseException | None = None
+        self.next_error: BaseException | None = None
         self.calls: list[tuple[str, int]] = []
 
     async def get_cover(self, cover_id: str, size_px: int) -> bytes:
@@ -230,6 +234,9 @@ class FakeArtwork:
         await asyncio.sleep(0)
         if self.error is not None:
             raise self.error
+        if self.next_error is not None:
+            error, self.next_error = self.next_error, None
+            raise error
         return f"jpeg:{cover_id}:{size_px}".encode()
 
 

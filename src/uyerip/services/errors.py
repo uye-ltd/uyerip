@@ -3,6 +3,11 @@ from typing import ClassVar, Final
 LOGIN_HINT: Final = "run 'uyerip auth login' or 'uyerip auth import-desktop'"
 
 
+def error_kind(error: BaseException) -> str:
+    """Return the stable error kind used in outcomes."""
+    return "OSError" if isinstance(error, OSError) else type(error).__name__
+
+
 class ServiceError(Exception):
     """Base class for expected use-case failures reported by the CLI."""
 

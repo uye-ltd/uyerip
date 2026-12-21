@@ -35,7 +35,15 @@ from mutagen.oggvorbis import OggVorbis
 from PIL import Image
 
 from uyerip.services.errors import MediaError
-from uyerip.services.models import AlbumType, Credits, Lyrics, MediaIdentity, Quality, TrackTags
+from uyerip.services.models import (
+    AlbumType,
+    Credits,
+    Lyrics,
+    MediaIdentity,
+    MediaRole,
+    Quality,
+    TrackTags,
+)
 
 # Canonical tag names accepted in `exclude_tags`; aliases map to them.
 _ALIASES: Final = {
@@ -403,7 +411,7 @@ def read_identity(path: Path) -> MediaIdentity | None:
             source=values["source"],
             saved_at=datetime.fromisoformat(values["saved_at"]),
             quality=Quality(values["quality"]),
-            role=values["role"],
+            role=MediaRole(values["role"]),
             numbered=values["numbered"],
             bit_depth=values.get("bit_depth"),
             sample_rate=values.get("sample_rate"),

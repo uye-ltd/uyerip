@@ -14,11 +14,11 @@ from tests.services.fakes import (
     make_album,
     make_track,
 )
+from uyerip.services import library
 from uyerip.services.download import (
     PROGRESS_STEP_BYTES,
     conversion_target,
     download,
-    part_path,
     require_complete,
 )
 from uyerip.services.errors import (
@@ -29,6 +29,7 @@ from uyerip.services.errors import (
     NotFoundError,
     PlaybackDeniedError,
     RunCancelledError,
+    StorageError,
     TidalApiError,
     ToolMissingError,
 )
@@ -58,7 +59,7 @@ from uyerip.services.models import (
     Quality,
     RunReport,
 )
-from uyerip.services.naming import LayoutOptions
+from uyerip.services.naming import LayoutOptions, LayoutRule
 
 ALBUM_REF = ItemRef(ItemKind.ALBUM, "10")
 PLAYLIST_REF = ItemRef(ItemKind.PLAYLIST, PLAYLIST_ID)
@@ -431,7 +432,6 @@ async def test_same_codec_replace_overwrites_and_copy_gets_suffix(tmp_path: Path
     assert (
         conversion_target(source, replace(flac_copy, copy_suffix=".16")) == tmp_path / "a.16.flac"
     )
-    assert part_path(source) == tmp_path / "a.part.flac"
 
 
 @pytest.mark.parametrize("result", ["fail", "empty"])
@@ -1095,3 +1095,57 @@ async def test_legacy_tagged_custom_file_requires_proof_of_current_path(
 
     assert unchanged.skipped == 1
     assert renamed.failed == 1
+
+
+async def test_single_sequence_rule_does_not_serialize_album_tracks(
+    harness: Harness, options: DownloadOptions
+) -> None:
+    layout = LayoutOptions(
+        enabled=True,
+        track="{title}/{tracknumber:02d}. {title}",
+        rules=(LayoutRule("Singles/{sequence:02d}. {title}", (("release_type", "single"),)),),
+    )
+    gate = asyncio.Event()
+    harness.fetcher.gate = gate
+
+    async with asyncio.TaskGroup() as group:
+        task = group.create_task(run(harness, replace(options, layout=layout)))
+        try:
+            async with asyncio.timeout(2):
+                await harness.fetcher.overlapping.wait()
+            assert harness.fetcher.in_flight == 2
+        finally:
+            gate.set()
+
+    assert task.result().downloaded == 2
+
+
+async def test_renumber_failure_uses_ref_that_produced_folder(
+    harness: Harness, options: DownloadOptions, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    single = replace(make_album("20"), type=AlbumType.SINGLE)
+    harness.catalog.add_album(single, [make_track("21", single)])
+    single_ref = ItemRef(ItemKind.ALBUM, single.id)
+    layout = LayoutOptions(enabled=True, singles_numbering="chronological")
+
+    def fail(_directory: Path, _moves: dict[Path, Path]) -> None:
+        raise StorageError("rename denied")
+
+    monkeypatch.setattr(library, "apply_renames", fail)
+    report = await run(harness, replace(options, layout=layout), ALBUM_REF, single_ref)
+
+    [failure] = [outcome for outcome in report.outcomes if outcome.status is OutcomeStatus.FAILED]
+    assert (failure.ref, failure.reason) == (single_ref, "rename denied")
+
+
+async def test_later_track_retries_failed_cover_fetch(
+    harness: Harness, options: DownloadOptions, tmp_path: Path
+) -> None:
+    harness.artwork.next_error = TidalApiError("cdn temporarily down")
+    options = replace(options, artwork=ArtworkOptions(embed=False), max_concurrent=1)
+
+    report = await run(harness, options)
+
+    assert report.downloaded == 2
+    assert (tmp_path / ALBUM_DIR / "cover.jpg").read_bytes() == b"jpeg:cover-10:1280"
+    assert harness.artwork.calls == [("cover-10", 1280)] * 2

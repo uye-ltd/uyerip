@@ -332,3 +332,17 @@ def test_builtin_single_layout_is_numbered() -> None:
 
     assert path == ROOT / "The Beatles" / "Singles" / "03. Come Together"
     assert numbered
+
+
+def test_select_template_declines_legacy_rules_requiring_disc_count() -> None:
+    layout = naming.LayoutOptions(
+        track="{title}",
+        rules=(
+            naming.LayoutRule("Disc {discnumber}/{title}", (("multi_disc", True),)),
+            naming.LayoutRule("Tracks/{title}"),
+        ),
+    )
+
+    assert naming.select_template(layout, {}) is None
+    assert naming.select_template(layout, {"multi_disc": True}) == "Disc {discnumber}/{title}"
+    assert naming.select_template(layout, {"multi_disc": False}) == "Tracks/{title}"

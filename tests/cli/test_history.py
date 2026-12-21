@@ -8,13 +8,21 @@ from typer.testing import CliRunner
 from tests.cli.conftest import NOW, FakeRuntime, make_report, outcome
 from uyerip.cli.app import app
 from uyerip.runtime.runtime import HistoryEntry
-from uyerip.services.models import AlbumType, MediaIdentity, OutcomeStatus, Quality
+from uyerip.services.models import AlbumType, MediaIdentity, MediaRole, OutcomeStatus, Quality
 
 runner = CliRunner()
 RECORD = HistoryEntry(
     Path("/music/song.flac"),
     MediaIdentity(
-        "5", "6", AlbumType.ALBUM, None, "album:6", NOW, Quality.LOSSLESS, "flac", numbered=True
+        "5",
+        "6",
+        AlbumType.ALBUM,
+        None,
+        "album:6",
+        NOW,
+        Quality.LOSSLESS,
+        MediaRole.ORIGINAL,
+        numbered=True,
     ),
 )
 
@@ -38,7 +46,7 @@ def test_history_list_json(fake: FakeRuntime) -> None:
     [entry] = json.loads(result.stdout)
     assert entry["track_id"] == "5"
     assert entry["source"] == "album:6"
-    assert entry["role"] == "flac"
+    assert entry["role"] == "original"
     assert entry["path"] == "/music/song.flac"
     assert fake.calls == [("history", (None, None))]
 

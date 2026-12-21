@@ -38,7 +38,6 @@ class LiveEnv:
 
     settings: Settings
     downloads: Path
-    database: Path
 
     def require_id(self, name: str, what: str) -> str:
         """Return the ID from `UYERIP_LIVE_<name>` or skip the test when it is unset."""
@@ -50,23 +49,20 @@ class LiveEnv:
 
 @pytest.fixture
 def live_env(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> LiveEnv:
-    """Use the stored session with a temporary download folder and history database."""
+    """Use the stored session with a temporary download folder."""
     monkeypatch.chdir(REPO_ROOT)  # Settings read the repository's .env from the working directory.
     for name, value in ENVIRONMENT.items():
         monkeypatch.setenv(name, value)
 
     downloads = tmp_path / "music"
-    database = tmp_path / "history.db"
     monkeypatch.setenv("UYERIP_DOWNLOADS__FOLDER", str(downloads))
-    monkeypatch.setenv("UYERIP_DATABASE__ENABLED", "true")
-    monkeypatch.setenv("UYERIP_DATABASE__PATH", str(database))
     monkeypatch.setenv("UYERIP_LOG__DIR", str(tmp_path / "logs"))
 
     settings = Settings()
     session_file = settings.tidal.resolved_session_file
     if not session_file.is_file():
         pytest.skip(f"no Tidal session at {session_file}; run 'uyerip auth login' first")
-    return LiveEnv(settings, downloads, database)
+    return LiveEnv(settings, downloads)
 
 
 @pytest.fixture

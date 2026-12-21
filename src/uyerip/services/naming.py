@@ -50,7 +50,7 @@ TRACK_FIELDS: Final = ALBUM_FIELDS | {
 }
 PLAYLIST_FIELDS: Final = frozenset({"playlist", "playlist_id", "owner"})
 
-# Bytes kept free in a track stem for ".part", the longest extension, and a collision mark " (99)".
+# Bytes kept free in a track stem for the extension and a collision mark " (99)".
 STEM_RESERVE_BYTES: Final = 16
 
 # Longest `copy_suffix` in bytes; it must match `ConversionSettings.copy_suffix`.
@@ -315,11 +315,28 @@ def track_location(
     return directory, component(name, options, reserve=STEM_RESERVE_BYTES + extra_reserve)
 
 
+DIRECT_SOURCES: Final = frozenset({"track", "favorites:tracks"})
+
+
 def layout_source(source: ItemRef | None) -> str:
     """Return the layout rule source key for a request."""
     if source is None:
         return ""
     return str(source) if source.kind is ItemKind.FAVORITES else source.kind.value
+
+
+def select_template(layout: LayoutOptions, conditions: Mapping[str, str | bool]) -> str | None:
+    """Select the first matching template, declining unknown legacy disc layouts."""
+    for rule in layout.rules:
+        if all(
+            conditions.get(key) == value
+            for key, value in rule.when
+            if key != "multi_disc" or key in conditions
+        ):
+            if "multi_disc" not in conditions and any(key == "multi_disc" for key, _ in rule.when):
+                return None
+            return rule.track
+    return layout.track
 
 
 # Placement, format and sequence can vary independently during download.
@@ -352,18 +369,11 @@ def layout_path(  # noqa: PLR0913
         "ext": extension,
         "codec": (codec or ("AAC" if extension == "m4a" else extension)).upper(),
     }
-    template = next(
-        (
-            rule.track
-            for rule in layout.rules
-            if all(conditions[key] == value for key, value in rule.when)
-        ),
-        layout.track,
-    )
+    template = select_template(layout, conditions)
     if template is None:
         if folder:
             template = "{playlist}/{tracknumber:02d}. {artist} - {title}"
-        elif source in {"track", "favorites:tracks"}:
+        elif source in DIRECT_SOURCES:
             template = "{artist} - {title}"
         elif album.type is AlbumType.SINGLE:
             template = "{albumartist}/Singles/{sequence:02d}. {title}"

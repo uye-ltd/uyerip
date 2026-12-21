@@ -92,13 +92,13 @@ async def test_serve_classifies_outcomes() -> None:
         Source([*handles.values(), unreadable]), execute, reports, EventToken(), FakeClock()
     )
 
-    assert stats == WorkerStats(acked=4, requeued=6, rejected=1)
+    assert stats == WorkerStats(acked=4, requeued=5, rejected=2)
     assert [name for name, h in handles.items() if h.acked] == ["ok", "invalid", "missing"]
     assert unreadable.acked
     assert {name: h.requeue for name, h in handles.items() if h.requeue is not None} == {
         "api": True,
         "auth": True,
-        "denied": True,
+        "denied": False,
         "disk": True,
         "journal": True,
         "interrupted": True,

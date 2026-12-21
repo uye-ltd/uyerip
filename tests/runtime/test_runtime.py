@@ -19,6 +19,7 @@ from uyerip.services.models import (
     ItemKind,
     ItemRef,
     MediaIdentity,
+    MediaRole,
     OutcomeStatus,
     Quality,
     TidalSession,
@@ -302,10 +303,26 @@ async def test_history_returns_one_entry_per_tagged_file_in_selected_root(
         path.touch()
     identities = {
         original: MediaIdentity(
-            "1", "2", AlbumType.ALBUM, None, "album:2", NOW, Quality.LOSSLESS, "flac", numbered=True
+            "1",
+            "2",
+            AlbumType.ALBUM,
+            None,
+            "album:2",
+            NOW,
+            Quality.LOSSLESS,
+            MediaRole.ORIGINAL,
+            numbered=True,
         ),
         derived: MediaIdentity(
-            "1", "2", AlbumType.ALBUM, None, "album:2", NOW, Quality.LOSSLESS, "mp3", numbered=True
+            "1",
+            "2",
+            AlbumType.ALBUM,
+            None,
+            "album:2",
+            NOW,
+            Quality.LOSSLESS,
+            MediaRole.CONVERTED,
+            numbered=True,
         ),
     }
     monkeypatch.setattr("uyerip.runtime.runtime.read_identity", identities.get)

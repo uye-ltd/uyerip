@@ -9,6 +9,7 @@ from uyerip.services.errors import (
     JournalError,
     NotFoundError,
     NotStreamableError,
+    PlaybackDeniedError,
     RunCancelledError,
     TidalApiError,
     ToolMissingError,
@@ -52,7 +53,7 @@ async def serve(
 
     Completed runs, including those with failed tracks, are acked. Requests that cannot succeed
     (`REQUEST_ERRORS`) are acked with a failure report when the request can be read. Transient
-    errors and cancelled runs are requeued; unexpected errors are rejected without requeue.
+    errors and cancelled runs are requeued. Playback denial and unexpected errors are rejected.
     """
     stats = WorkerStats()
     iterator = aiter(jobs)
@@ -78,6 +79,10 @@ async def _handle(
         await _report_failure(handle, error, reports, clock)
         stats.acked += 1
         await handle.ack()
+        return
+    except PlaybackDeniedError:
+        stats.rejected += 1
+        await handle.nack(requeue=False)
         return
     except (*TRANSIENT_ERRORS, RunCancelledError):
         stats.requeued += 1

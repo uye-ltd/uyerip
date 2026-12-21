@@ -15,6 +15,7 @@ Command-line downloader for Tidal. It resolves tracks, albums, playlists, mixes,
 
 ## Requirements
 
+- Linux or macOS
 - Python 3.14+
 - [uv](https://docs.astral.sh/uv/)
 - A Tidal account with a subscription
@@ -67,7 +68,7 @@ uv build
 
 ### Live tests
 
-`tests/integration/` talks to Tidal and is collected only with `--live`. It needs a stored session (`uyerip auth login`); without one, the tests skip. Downloads go to a temporary folder and database, never to your music folder. IDs come from the environment or `.env`; a test whose ID is unset skips.
+`tests/integration/` talks to Tidal and is collected only with `--live`. It needs a stored session (`uyerip auth login`); without one, the tests skip. Downloads go to a temporary folder, never to your music folder. IDs come from the environment or `.env`; a test whose ID is unset skips.
 
 | Variable | Used for |
 |----------|----------|
@@ -188,7 +189,7 @@ Use the request ID from the download report to replay the original references an
 ```bash
 uyerip config show                  # effective settings; secrets are masked
 uyerip -f json config show
-uyerip config path                  # config file, .env, session file, database, log directory
+uyerip config path                  # config file, .env, session file, log directory, download logs
 ```
 
 ### Troubleshooting

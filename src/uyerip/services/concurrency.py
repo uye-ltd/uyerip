@@ -55,6 +55,12 @@ class TaskCache[T]:
         # Shielded so that one cancelled caller does not cancel the shared task.
         return await asyncio.shield(task)
 
+    def discard_failed(self, key: str) -> None:
+        """Allow a later request to retry a completed failure."""
+        task = self._tasks.get(key)
+        if task is not None and task.done() and (task.cancelled() or task.exception() is not None):
+            del self._tasks[key]
+
     def _evict(self) -> None:
         if self._max_done is None:
             return

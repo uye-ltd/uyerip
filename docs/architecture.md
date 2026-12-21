@@ -90,5 +90,5 @@ A queue worker (for example RabbitMQ) is a new package beside `cli` that imports
 
 - `JobSource`: an async iterator of `JobHandle`s. A handle exposes `request` (a `DownloadRequest`; build it in the adapter with `Runtime.request_from_dict(message_body)`, which raises `InvalidInputError` for a bad payload), `ack()`, and `nack(requeue=...)`.
 - `ReportSink`: `publish(report)` sends the `RunReport` (`report.to_dict()`) to a reply queue.
-- `services.worker.serve(jobs, execute, reports, cancel, clock)` loops over the source using `lambda request: runtime.execute(request, sink, cancel)` as `execute`. It acks completed runs (even with failed tracks) and unreadable requests, requeues transient errors, journal failures (`JournalError`), and cancelled runs, and rejects unexpected errors without requeue.
+- `services.worker.serve(jobs, execute, reports, cancel, clock)` loops over the source using `lambda request: runtime.execute(request, sink, cancel)` as `execute`. It acks completed runs (even with failed tracks) and unreadable requests, requeues transient errors, journal failures (`JournalError`), and cancelled runs, and rejects playback denial (`PlaybackDeniedError`) and unexpected errors without requeue.
 - The worker owns the `Runtime` (`async with build_runtime(load_settings())`), a `CancelToken` set on SIGTERM, and a `ProgressSink` (a no-op or a logging sink).

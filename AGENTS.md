@@ -46,7 +46,7 @@ uv run --group docs properdocs build --strict
 main      src/uyerip/main.py   `uyerip` console script: loads settings, sets up logging, runs the app
 cli       src/uyerip/cli/      Typer apps, global options, AppContext, error reporting
 runtime   src/uyerip/runtime/  composition root shared by all interfaces: settings -> adapters -> use cases
-adapters  src/uyerip/adapters/ implementations of service ports: Tidal API, files, tagging, SQLite, ffmpeg
+adapters  src/uyerip/adapters/ implementations of service ports: Tidal API, files, tagging, ffmpeg
 utils     src/uyerip/utils/    console, logging, output, stdin, metadata helpers
 services  src/uyerip/services/ use cases, result types, ServiceError hierarchy
 config    src/uyerip/config/   UYERIP_* Settings with defaults in code

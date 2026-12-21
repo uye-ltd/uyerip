@@ -36,6 +36,18 @@ class Quality(StrEnum):
 _QUALITY_ORDER: Final = (Quality.LOW, Quality.HIGH, Quality.LOSSLESS)
 
 
+def quality_format(quality: Quality) -> tuple[str, str]:
+    """Return the expected file extension and codec for a stream quality."""
+    return ("flac", "flac") if quality is Quality.LOSSLESS else ("m4a", "aac")
+
+
+class MediaRole(StrEnum):
+    """Whether an owned file is the original stream or a conversion."""
+
+    ORIGINAL = "original"
+    CONVERTED = "converted"
+
+
 def best_quality(qualities: Sequence[Quality]) -> Quality | None:
     """Return the highest quality, or None for an empty sequence."""
     return max(qualities, key=lambda quality: quality.rank, default=None)
@@ -515,7 +527,7 @@ class MediaIdentity:
     source: str
     saved_at: datetime
     quality: Quality
-    role: str
+    role: MediaRole
     numbered: bool
     codec: str | None = None
     profile: str | None = None

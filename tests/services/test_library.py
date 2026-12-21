@@ -20,7 +20,7 @@ from uyerip.services.library import (
     recovery_pending,
     renames,
 )
-from uyerip.services.models import AlbumType, MediaIdentity, Quality
+from uyerip.services.models import AlbumType, MediaIdentity, MediaRole, Quality
 
 
 def test_chronological_renumber_preserves_formats_and_unmanaged_names(tmp_path: Path) -> None:
@@ -39,7 +39,7 @@ def test_chronological_renumber_preserves_formats_and_unmanaged_names(tmp_path: 
         "track",
         NOW,
         Quality.LOSSLESS,
-        "original",
+        MediaRole.ORIGINAL,
         numbered=True,
     )
     earlier_identity = MediaIdentity(
@@ -50,7 +50,7 @@ def test_chronological_renumber_preserves_formats_and_unmanaged_names(tmp_path: 
         "track",
         NOW,
         Quality.LOSSLESS,
-        "original",
+        MediaRole.ORIGINAL,
         numbered=True,
     )
     identities = {later: later_identity, earlier: earlier_identity, earlier_mp3: earlier_identity}
