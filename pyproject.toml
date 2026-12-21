@@ -269,7 +269,7 @@ exhaustive = true
 name = "CLI command modules are independent"
 type = "layers"
 containers = ["uyerip.cli.commands"]
-layers = ["download | retry | search | auth | history | config | completion"]
+layers = ["download | retry | search | auth | spotify | history | config | completion"]
 exhaustive = true
 
 [[tool.importlinter.contracts]]

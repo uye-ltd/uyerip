@@ -2,7 +2,7 @@
 
 - `cli` holds the Typer apps and is the only layer besides `main` that loads settings. Commands are thin adapters: read input, call the runtime, render the result. See [the invocation flow](../../../architecture.md#an-invocation-through-the-layers).
 - `src/uyerip/main.py` is the `uyerip` console script (`uyerip.main:main`): it loads `Settings` (invalid configuration exits with code 2), calls `setup_logging(settings.log)` and `configure_console(settings.console)`, then `app()`.
-- `cli/app.py` defines the root Typer app, registers `download`, `retry`, and `search` (plain commands) and the groups `auth`, `history`, `config`, and `completion`, and declares the global options (`--version`, `--authors`, `--verbose`, `--output-format`). The root callback stores an `AppContext` (`cli/context.py`: settings, console, output format, runtime factory) in `ctx.obj`; commands read it with `get_app_context(ctx)`. `--verbose` lowers the root logger and its handlers to `DEBUG`.
+- `cli/app.py` defines the root Typer app, registers `download`, `retry`, and `search` (plain commands) and the groups `auth`, `spotify`, `history`, `config`, and `completion`, and declares the global options (`--version`, `--authors`, `--verbose`, `--output-format`). The root callback stores an `AppContext` (`cli/context.py`: settings, console, output format, runtime factory) in `ctx.obj`; commands read it with `get_app_context(ctx)`. `--verbose` lowers the root logger and its handlers to `DEBUG`.
 - `cli/callbacks/` holds eager option callbacks that print metadata and exit.
 - `cli/commands/` holds one module per command or group. Each group file creates its own Typer sub-app; `download` and `search` export a function that `app.py` registers with `app.command(name)(function)`. Command modules do not import each other (import-linter contract).
 - Shared modules: `execution.py` (`run_command`), `input.py` (`collect_refs`), `options.py` (option types shared by `download` and `retry`), `reporting.py` (`RichProgressSink`, report table, `run_with_progress`, `render_run`).
@@ -15,7 +15,8 @@
 - `run_command(app_context, work)` runs `async def work(runtime, cancel)` in `asyncio.run` inside `app_context.runtime_factory(settings)` (an async context manager). The first SIGINT sets the `CancelToken`; the second cancels the task. Both end as `RunCancelledError` (130): a cancelled `RunReport` goes through `require_complete`, a task cancellation raises directly. Without signal support `KeyboardInterrupt` maps to the same error.
 - `run_with_progress` binds `request_id` with `structlog.contextvars` and passes a `RichProgressSink` to the run. The bars draw on a stderr console and only for text output on a non-quiet terminal; JSON output and pipes never get them.
 - `download` and `retry` print the report (table, or JSON on stdout) first, then call `require_complete(report)`: failed tracks exit 3, a cancelled run exits 130.
-- `auth status` always exits 0 and shows the state; use `auth status -f json` in scripts.
+- `auth status` and `spotify status` always exit 0 and show the state; use `-f json` in scripts.
+- `spotify login` prints the authorization URL to stderr. `spotify status` and `logout` work without a client ID; `login` without one exits 11.
 - `search --refs` prints `kind:id` lines for `download`; it conflicts with `--output-format json`.
 
 ## Testing commands

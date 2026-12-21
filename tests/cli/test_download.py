@@ -379,3 +379,17 @@ def test_keyboard_interrupt_without_signal_support_exits_130(
 
     assert result.exit_code == 130
     assert "Error: Cancelled" in result.stderr
+
+
+@pytest.mark.parametrize(
+    ("flags", "expected"),
+    [([], False), (["--match-by-title"], True), (["--no-match-by-title"], False)],
+)
+def test_download_match_by_title(fake: FakeRuntime, flags: list[str], *, expected: bool) -> None:
+    ref = "https://open.spotify.com/track/T000000000000000000001"
+
+    result = runner.invoke(app, ["download", ref, *flags])
+
+    assert result.exit_code == 0
+    assert fake.last_options().match_by_title is expected
+    assert str(fake.last_request().refs[0]) == "spotify:track:T000000000000000000001"

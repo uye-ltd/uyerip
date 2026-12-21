@@ -276,6 +276,15 @@ On macOS, `uyerip auth import-desktop` instead reads the session of an already s
 
 `UYERIP_TIDAL__CLIENT_ID` and `UYERIP_TIDAL__CLIENT_SECRET` are optional overrides of the built-in device-flow client credentials (the client from tiddl, which streams up to LOSSLESS 16-bit/44.1 kHz). They are secrets: keep them in `.env` or the environment, never in version control.
 
+### Spotify
+
+Spotify references need your own Spotify app. Without one, everything else works.
+
+1. Open the [Spotify developer dashboard](https://developer.spotify.com/dashboard), sign in, and create an app that uses the Web API.
+2. Add the redirect URI `http://127.0.0.1:8888/callback` to the app. With another `UYERIP_SPOTIFY__CALLBACK_PORT`, use that port in the URI.
+3. Copy the client ID and client secret from the app settings into `.env` or the environment as `UYERIP_SPOTIFY__CLIENT_ID` and `UYERIP_SPOTIFY__CLIENT_SECRET`. Keep them out of version control.
+4. Optionally run `uyerip spotify login` to read your own playlists, including private ones. The tokens are stored in `UYERIP_SPOTIFY__SESSION_FILE` (by default `spotify-session.json` in the platform user data directory, mode 0600). Spotify asks for a new login after six months.
+
 ## Configuration
 
 `uyerip.config.Settings` defines defaults in code. Sources, highest priority first: command-line flags (where a command offers them), `UYERIP_*` environment variables, `.env`, the TOML file, defaults. Sections are nested with `__`:
@@ -285,6 +294,7 @@ On macOS, `uyerip auth import-desktop` instead reads the session of an already s
 | `UYERIP_CONSOLE__*` | Rich console (width, colors, markup, quiet mode) |
 | `UYERIP_LOG__*` | Log levels, console renderer, log directory, file rotation, request journal retention |
 | `UYERIP_TIDAL__*` | Quality, session file, credential overrides, country code |
+| `UYERIP_SPOTIFY__*` | Spotify app credentials, session file, matching by title, login port |
 | `UYERIP_DOWNLOADS__*` | Download folder, concurrency, rate limit, timeouts, retries, existing-file verification |
 | `UYERIP_NAMING__*` | Legacy naming templates and filename sanitization |
 | `UYERIP_LAYOUT__*` | Relative path templates, rules, and Singles numbering |

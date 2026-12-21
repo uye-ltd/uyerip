@@ -23,7 +23,14 @@ from uyerip.services.jobs import (
     TrackProgress,
     TrackStarted,
 )
-from uyerip.services.models import ItemKind, ItemRef, OutcomeStatus, RunReport
+from uyerip.services.models import (
+    ItemKind,
+    ItemRef,
+    OutcomeStatus,
+    RunReport,
+    Service,
+    TrackOutcome,
+)
 from uyerip.services.ports import ProgressSink
 from uyerip.utils.output import OutputFormat
 
@@ -155,3 +162,21 @@ def test_sink_keeps_one_bar_per_concurrent_track_of_a_ref() -> None:
         assert descriptions(sink) == ["Tracks"]
         overall = sink._progress.tasks[0]
         assert overall.completed <= (overall.total or 0)
+
+
+def test_report_shows_spotify_references_and_title_match_warnings() -> None:
+    ref = ItemRef(ItemKind.ARTIST, "A000000000000000000001", Service.SPOTIFY)
+    matched = TrackOutcome(
+        ItemRef(ItemKind.TRACK, "1"),
+        "Song",
+        OutcomeStatus.PLANNED,
+        warnings=("Matched by title instead of ISRC: [Live] (Tidal ID 1)",),
+    )
+    failed = TrackOutcome(ref, str(ref), OutcomeStatus.FAILED, reason="No match")
+    console = Console(width=200, record=True, file=io.StringIO())
+
+    render_report(console, make_report(matched, failed))
+
+    text = console.export_text()
+    assert "spotify:artist:A000000000000000000001" in text
+    assert "Matched by title instead of ISRC: [Live] (Tidal ID 1)" in text

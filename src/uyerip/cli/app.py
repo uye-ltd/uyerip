@@ -12,6 +12,7 @@ from uyerip.cli.commands import (
     history_app,
     retry,
     search,
+    spotify_app,
 )
 from uyerip.cli.context import AppContext
 from uyerip.cli.errors import ServiceErrorGroup
@@ -26,6 +27,7 @@ app.command("download", cls=AudioOutputCommand)(download)
 app.command("retry")(retry)
 app.command("search")(search)
 app.add_typer(auth_app, name="auth")
+app.add_typer(spotify_app, name="spotify")
 app.add_typer(history_app, name="history")
 app.add_typer(config_app, name="config")
 app.add_typer(completion_app, name="completion")

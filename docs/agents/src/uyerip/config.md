@@ -1,6 +1,6 @@
 # Configuration
 
-- `src/uyerip/config/settings.py` defines `Settings` (Pydantic `BaseSettings`, prefix `UYERIP_`, nested delimiter `__`) with defaults in code and one `BaseModel` section per prefix: console, log, tidal, downloads, naming, layout, playlists, artist, artwork, metadata, conversion (`UYERIP_<SECTION>__*`).
+- `src/uyerip/config/settings.py` defines `Settings` (Pydantic `BaseSettings`, prefix `UYERIP_`, nested delimiter `__`) with defaults in code and one `BaseModel` section per prefix: console, log, tidal, spotify, downloads, naming, layout, playlists, artist, artwork, metadata, conversion (`UYERIP_<SECTION>__*`).
 - Priority is init kwargs, environment, `.env`, TOML file, defaults, set in `Settings.settings_customise_sources`. The TOML path comes from `config_file_path()` (`UYERIP_CONFIG_FILE`, else `config.toml` in the platform user config directory); a missing file is ignored. `UYERIP_CONFIG_FILE` is not a settings field and is documented in README only.
 - Only `load_settings()` reads the environment and `.env`; empty values use defaults. `main` and the root callback call it; `setup_logging()`, `configure_console()`, and `build_console()` take a section instead of reading the environment themselves.
 - `config` imports only Pydantic, Pydantic Settings, platformdirs, and the standard library; it imports no other layer.

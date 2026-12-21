@@ -10,6 +10,7 @@ from uyerip.config import (
     LogSettings,
     NamingSettings,
     Settings,
+    SpotifySettings,
     TidalSettings,
     config_file_path,
     load_settings,
@@ -254,3 +255,22 @@ def test_layout_rejects_bad_templates(template: str) -> None:
 def test_layout_rejects_bad_conditions(when: dict[str, str | bool]) -> None:
     with pytest.raises(ValidationError):
         Settings.model_validate({"layout": {"rules": [{"track": "{title}", "when": when}]}})
+
+
+def test_spotify_defaults_and_port_range(tmp_path: Path) -> None:
+    spotify = SpotifySettings()
+    assert (spotify.client_id, spotify.client_secret) == (None, None)
+    assert (spotify.match_by_title, spotify.callback_port) == (False, 8888)
+    assert spotify.resolved_session_file.name == "spotify-session.json"
+    custom = SpotifySettings(session_file=tmp_path / "s.json")
+    assert custom.resolved_session_file == tmp_path / "s.json"
+    for port in (0, 65536):
+        with pytest.raises(ValidationError):
+            SpotifySettings(callback_port=port)
+
+
+def test_spotify_credentials_are_masked() -> None:
+    spotify = SpotifySettings(client_id=SecretStr("abc"), client_secret=SecretStr("shh"))
+
+    assert "abc" not in repr(spotify)
+    assert "shh" not in repr(spotify)

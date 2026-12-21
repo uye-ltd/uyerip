@@ -7,6 +7,7 @@ from typing import Any, Final
 
 from uyerip.services.concurrency import TaskCache, first_error, gather_all
 from uyerip.services.errors import (
+    SPOTIFY_LOGIN_HINT,
     SPOTIFY_SETUP_HINT,
     NotFoundError,
     NotStreamableError,
@@ -236,8 +237,9 @@ class Resolver:
         if found.truncated:
             size = f"{last} of {found.total}" if found.total > last else str(last)
             error = SpotifyApiError(
-                f"Spotify listed only the first {size} entries of {found.title!r}; "
-                "copy the playlist into your own account to download the rest"
+                f"Spotify listed only the first {size} entries of {found.title!r}, so the rest "
+                "were not downloaded; if the playlist is not yours, copy it into your own "
+                f"account and {SPOTIFY_LOGIN_HINT}"
             )
             yield _failed_item(ref, found.title, error, ref)
 

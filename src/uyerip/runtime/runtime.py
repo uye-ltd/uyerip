@@ -1,5 +1,5 @@
 import asyncio
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from contextlib import AsyncExitStack
 from dataclasses import dataclass, replace
 from pathlib import Path
@@ -7,12 +7,19 @@ from types import TracebackType
 from typing import Self
 
 import httpx
+from pydantic import SecretStr
 
 from uyerip.adapters.artwork import TidalArtwork, save_cover
 from uyerip.adapters.fetch import HttpAudioFetcher
 from uyerip.adapters.ffmpeg import FfmpegTranscoder
 from uyerip.adapters.library_store import FileLibraryStore
-from uyerip.adapters.session_store import TIDAL_SESSIONS, JsonSessionStore
+from uyerip.adapters.session_store import SPOTIFY_SESSIONS, TIDAL_SESSIONS, JsonSessionStore
+from uyerip.adapters.spotify.auth import AppTokens, SpotifyAuth
+from uyerip.adapters.spotify.catalog import SpotifyWebCatalog
+from uyerip.adapters.spotify.embed import SpotifyEmbed
+from uyerip.adapters.spotify.http import SpotifyApi, SpotifyHttp
+from uyerip.adapters.spotify.login import LoopbackListener
+from uyerip.adapters.spotify.session import SpotifySessionManager
 from uyerip.adapters.tagging import MutagenTagger, read_identity
 from uyerip.adapters.tidal.auth import TidalAuth
 from uyerip.adapters.tidal.catalog import TidalCatalog
@@ -27,8 +34,9 @@ from uyerip.runtime.control import SystemClock, new_request_id
 from uyerip.runtime.journal import load_attempt, record_attempt
 from uyerip.runtime.options import OptionOverrides, default_options, resolve_options
 from uyerip.services import auth, download, history, search
-from uyerip.services.auth import AuthStatus
+from uyerip.services.auth import AuthStatus, SpotifyAuthStatus
 from uyerip.services.download import DownloadPorts
+from uyerip.services.errors import SPOTIFY_SETUP_HINT, SpotifyAuthRequiredError
 from uyerip.services.history import HistoryEntry
 from uyerip.services.jobs import DownloadOptions, DownloadRequest
 from uyerip.services.models import (
@@ -37,6 +45,7 @@ from uyerip.services.models import (
     ItemRef,
     RunReport,
     SearchHit,
+    SpotifySession,
     TidalSession,
 )
 from uyerip.services.ports import CancelToken, Clock, ProgressSink
@@ -49,6 +58,18 @@ class _Tidal:
     auth: TidalAuth
     catalog: TidalCatalog
     streams: TidalStreams
+
+
+@dataclass(frozen=True, slots=True)
+class _Spotify:
+    """Spotify adapters of one client ID."""
+
+    auth: SpotifyAuth
+    catalog: SpotifyWebCatalog
+
+
+def _secret(value: SecretStr | None) -> str | None:
+    return value.get_secret_value() if value else None
 
 
 class Runtime:
@@ -68,8 +89,12 @@ class Runtime:
         self.settings = settings
         self.clock: Clock = clock or SystemClock()
         self.store = JsonSessionStore(settings.tidal.resolved_session_file, TIDAL_SESSIONS)
+        self.spotify_store = JsonSessionStore(
+            settings.spotify.resolved_session_file, SPOTIFY_SESSIONS
+        )
         self._client = client
         self._tidal: _Tidal | None = None
+        self._spotify: _Spotify | None = None
         self._stack = AsyncExitStack()
 
     async def __aenter__(self) -> Self:
@@ -174,6 +199,26 @@ class Runtime:
         """Remove the stored session; returns whether there was one."""
         return await auth.logout(self.store.clear_locked)
 
+    async def spotify_login(
+        self, show: Callable[[str], None], cancel: CancelToken
+    ) -> SpotifySession:
+        """Log in to Spotify and store the session; `show` receives the authorization URL."""
+        spotify = self._spotify_stack()
+        if spotify is None:
+            raise SpotifyAuthRequiredError(f"Spotify is not configured: {SPOTIFY_SETUP_HINT}")
+        listener = LoopbackListener(self.settings.spotify.callback_port)
+        return await auth.spotify_login(
+            spotify.auth, listener, show, self.spotify_store.save_locked, cancel
+        )
+
+    async def spotify_status(self) -> SpotifyAuthStatus:
+        """Describe the stored Spotify session."""
+        return await asyncio.to_thread(auth.spotify_status, self.spotify_store, self.clock)
+
+    async def spotify_logout(self) -> bool:
+        """Remove the stored Spotify session; returns whether there was one."""
+        return await auth.logout(self.spotify_store.clear_locked)
+
     def _shared_client(self) -> httpx.AsyncClient:
         if self._client is None:
             downloads = self.settings.downloads
@@ -197,14 +242,8 @@ class Runtime:
             credentials = settings.tidal
             tidal_auth = TidalAuth(
                 http,
-                client_id=credentials.client_id.get_secret_value()
-                if credentials.client_id
-                else None,
-                client_secret=(
-                    credentials.client_secret.get_secret_value()
-                    if credentials.client_secret
-                    else None
-                ),
+                client_id=_secret(credentials.client_id),
+                client_secret=_secret(credentials.client_secret),
                 now=self.clock.now,
             )
             sessions = TidalSessionManager(
@@ -224,8 +263,35 @@ class Runtime:
             self._tidal = _Tidal(tidal_auth, catalog, TidalStreams(api))
         return self._tidal
 
+    def _spotify_stack(self) -> _Spotify | None:
+        """Build the Spotify adapters; None without a client ID."""
+        credentials = self.settings.spotify
+        client_id = _secret(credentials.client_id)
+        if self._spotify is None and client_id is not None:
+            client_secret = _secret(credentials.client_secret)
+            http = SpotifyHttp(
+                self._shared_client(),
+                retry=self._retry(),
+                limiter=TokenBucket(self.settings.downloads.requests_per_minute),
+            )
+            spotify_auth = SpotifyAuth(
+                http, client_id=client_id, client_secret=client_secret, now=self.clock.now
+            )
+            sessions = SpotifySessionManager(
+                self.spotify_store, spotify_auth, self.spotify_store.lock, now=self.clock.now
+            )
+            app = (
+                SpotifyApi(http, AppTokens(spotify_auth.app_token, now=self.clock.now))
+                if client_secret is not None
+                else None
+            )
+            catalog = SpotifyWebCatalog(SpotifyApi(http, sessions), app, SpotifyEmbed(http))
+            self._spotify = _Spotify(spotify_auth, catalog)
+        return self._spotify
+
     def _ports(self) -> DownloadPorts:
         tidal = self._tidal_stack()
+        spotify = self._spotify_stack()
         client = self._shared_client()
         return DownloadPorts(
             catalog=tidal.catalog,
@@ -237,6 +303,7 @@ class Runtime:
             clock=self.clock,
             library=FileLibraryStore(read_identity),
             save_cover=save_cover,
+            spotify=None if spotify is None else spotify.catalog,
         )
 
 

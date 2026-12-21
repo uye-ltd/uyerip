@@ -157,6 +157,35 @@ class TidalSettings(BaseModel):
         return user_data_path("uyerip") / "tidal-session.json"
 
 
+class SpotifySettings(BaseModel):
+    """Spotify app credentials and matching of Spotify references."""
+
+    client_id: SecretStr | None = Field(
+        default=None,
+        description="Client ID of your Spotify app; needed for Spotify references and login",
+    )
+    client_secret: SecretStr | None = Field(
+        default=None,
+        description="Client secret of your Spotify app; reads catalog data without a login",
+    )
+    session_file: UserPath | None = Field(
+        default=None, description="Session token file; the platform user data directory if unset"
+    )
+    match_by_title: bool = Field(
+        default=False, description="Search Tidal by title when no ISRC or UPC matches"
+    )
+    callback_port: int = Field(
+        default=8888, ge=1, le=65535, description="Local port of the login redirect URI"
+    )
+
+    @property
+    def resolved_session_file(self) -> Path:
+        """Select the explicit session file or the platform default."""
+        if self.session_file is not None:
+            return self.session_file
+        return user_data_path("uyerip") / "spotify-session.json"
+
+
 class DownloadSettings(BaseModel):
     """Download location, concurrency, and network behavior."""
 
@@ -377,6 +406,7 @@ class Settings(BaseSettings):
     console: ConsoleSettings = Field(default_factory=ConsoleSettings)
     log: LogSettings = Field(default_factory=LogSettings)
     tidal: TidalSettings = Field(default_factory=TidalSettings)
+    spotify: SpotifySettings = Field(default_factory=SpotifySettings)
     downloads: DownloadSettings = Field(default_factory=DownloadSettings)
     naming: NamingSettings = Field(default_factory=NamingSettings)
     layout: LayoutSettings = Field(default_factory=LayoutSettings)

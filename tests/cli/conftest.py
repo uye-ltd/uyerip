@@ -6,7 +6,7 @@ import pytest
 
 from uyerip.config import ConsoleSettings, Settings
 from uyerip.runtime import Runtime
-from uyerip.services.auth import AuthStatus
+from uyerip.services.auth import AuthStatus, SpotifyAuthStatus
 from uyerip.services.history import HistoryEntry
 from uyerip.services.jobs import DownloadOptions, DownloadRequest
 from uyerip.services.models import (
@@ -17,6 +17,7 @@ from uyerip.services.models import (
     Quality,
     RunReport,
     SearchHit,
+    SpotifySession,
     TidalSession,
     TrackOutcome,
 )
@@ -44,6 +45,16 @@ LOGGED_IN = AuthStatus(
     country_code="US",
     expires_at=NOW,
     has_refresh_token=True,
+)
+
+
+SPOTIFY_URL = "https://accounts.spotify.com/authorize?state=fake"
+SPOTIFY_SESSION = SpotifySession(
+    access_token="fake-access",
+    refresh_token="fake-refresh",
+    expires_at=NOW,
+    authorized_at=NOW,
+    client_id="fake-client",
 )
 
 
@@ -78,6 +89,7 @@ class FakeRuntime(Runtime):
         self.history_records: Sequence[HistoryEntry] = ()
         self.status = AuthStatus(logged_in=False)
         self.logged_out = True
+        self.spotify = SpotifyAuthStatus(logged_in=False)
         self.error: Exception | None = None
         self.on_execute: Callable[[CancelToken], Awaitable[None]] | None = None
         self.calls: list[tuple[str, object]] = []
@@ -137,6 +149,20 @@ class FakeRuntime(Runtime):
         return self.status
 
     async def logout(self) -> bool:
+        return self.logged_out
+
+    async def spotify_login(
+        self, show: Callable[[str], None], cancel: CancelToken
+    ) -> SpotifySession:
+        if self.error is not None:
+            raise self.error
+        show(SPOTIFY_URL)
+        return SPOTIFY_SESSION
+
+    async def spotify_status(self) -> SpotifyAuthStatus:
+        return self.spotify
+
+    async def spotify_logout(self) -> bool:
         return self.logged_out
 
     def last_options(self) -> DownloadOptions:

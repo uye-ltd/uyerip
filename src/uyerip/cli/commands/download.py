@@ -25,7 +25,9 @@ def download(  # noqa: PLR0913 - one parameter per command-line option
     ctx: typer.Context,
     refs: Annotated[
         list[str] | None,
-        typer.Argument(help="Tidal URLs or kind:id references; stdin is read when none are given."),
+        typer.Argument(
+            help="Tidal or Spotify URLs, or kind:id references; stdin is read when none are given."
+        ),
     ] = None,
     *,
     input_file: Annotated[
@@ -61,6 +63,13 @@ def download(  # noqa: PLR0913 - one parameter per command-line option
             help="Number playlist tracks by position (folder layout).",
         ),
     ] = None,
+    match_by_title: Annotated[
+        bool | None,
+        typer.Option(
+            "--match-by-title/--no-match-by-title",
+            help="Search Tidal by title when no ISRC or UPC matches a Spotify item.",
+        ),
+    ] = None,
     flac: FlacOutputOption = False,
     mp3: Mp3OutputOption = None,
     dry_run: DryRunOption = False,
@@ -80,6 +89,7 @@ def download(  # noqa: PLR0913 - one parameter per command-line option
             flac=flac,
             mp3=mp3,
             dry_run=True if dry_run else None,
+            match_by_title=match_by_title,
         ),
     )
 

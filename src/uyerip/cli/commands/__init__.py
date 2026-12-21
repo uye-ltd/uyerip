@@ -5,6 +5,7 @@ from .download import download
 from .history import app as history_app
 from .retry import retry
 from .search import search
+from .spotify import app as spotify_app
 
 __all__ = [
     "auth_app",
@@ -14,4 +15,5 @@ __all__ = [
     "history_app",
     "retry",
     "search",
+    "spotify_app",
 ]

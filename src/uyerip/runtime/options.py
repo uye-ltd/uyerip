@@ -26,6 +26,7 @@ _DIRECT_OVERRIDES: Final = (
     "album_as_playlist",
     "renumber",
     "dry_run",
+    "match_by_title",
 )
 
 
@@ -40,6 +41,7 @@ class OptionOverrides:
     album_as_playlist: bool | None = None
     renumber: bool | None = None
     dry_run: bool | None = None
+    match_by_title: bool | None = None
     flac: bool = False
     mp3: str | None = None
 
@@ -65,6 +67,7 @@ def default_options(settings: Settings) -> DownloadOptions:
         album_as_playlist=settings.playlists.album_as_playlist,
         renumber=settings.playlists.renumber,
         dry_run=False,
+        match_by_title=settings.spotify.match_by_title,
         max_concurrent=settings.downloads.max_concurrent,
         verify_existing=settings.downloads.verify_existing,
         naming=NamingOptions(

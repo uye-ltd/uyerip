@@ -126,3 +126,11 @@ def test_layout_rules_override_legacy_naming() -> None:
     assert options.layout.enabled
     assert options.layout.singles_numbering is SinglesNumbering.CHRONOLOGICAL
     assert options.layout.rules[0].track == "Lossless/{title}"
+
+
+def test_match_by_title_follows_settings_and_override() -> None:
+    enabled = settings_from(spotify={"match_by_title": True})
+
+    assert default_options(settings_from()).match_by_title is False
+    assert resolve_options(enabled).match_by_title is True
+    assert resolve_options(enabled, OptionOverrides(match_by_title=False)).match_by_title is False
