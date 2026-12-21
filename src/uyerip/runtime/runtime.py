@@ -17,7 +17,7 @@ from uyerip.adapters.tagging import MutagenTagger, read_identity
 from uyerip.adapters.tidal.auth import TidalAuth
 from uyerip.adapters.tidal.catalog import TidalCatalog
 from uyerip.adapters.tidal.desktop import import_desktop_session
-from uyerip.adapters.tidal.http import TidalApi, TidalHttp, build_client
+from uyerip.adapters.tidal.http import OPEN_API_URL, TidalApi, TidalHttp, build_client
 from uyerip.adapters.tidal.limiter import TokenBucket
 from uyerip.adapters.tidal.session import TidalSessionManager
 from uyerip.adapters.tidal.streams import TidalStreams
@@ -214,7 +214,14 @@ class Runtime:
                 now=self.clock.now,
             )
             api = TidalApi(http, sessions, country_code=credentials.country_code)
-            self._tidal = _Tidal(tidal_auth, TidalCatalog(api), TidalStreams(api))
+            open_api = TidalApi(
+                http,
+                sessions,
+                country_code=credentials.country_code,
+                base_url=OPEN_API_URL,
+            )
+            catalog = TidalCatalog(api, open_api)
+            self._tidal = _Tidal(tidal_auth, catalog, TidalStreams(api))
         return self._tidal
 
     def _ports(self) -> DownloadPorts:

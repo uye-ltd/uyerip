@@ -31,6 +31,9 @@ class RetryPolicy:
     jitter: Callable[[], float] = random.random
     now: Now = utcnow
 
+    # Fail at once, instead of capping the wait, when `Retry-After` exceeds `max_delay`.
+    fail_on_long_retry_after: bool = False
+
     def delay(self, attempt: int) -> float:
         """Exponential delay for a zero-based attempt, capped, with jitter of a factor 0.5 to 1."""
         delay = min(self.max_delay, self.base_delay * 2.0**attempt)

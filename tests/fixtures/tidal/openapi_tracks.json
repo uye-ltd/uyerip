@@ -1,0 +1,59 @@
+{
+  "data": [
+    {
+      "id": "90000001",
+      "type": "tracks",
+      "attributes": {
+        "title": "Example Song",
+        "version": "Remastered",
+        "isrc": "XXAAA0000001",
+        "duration": "PT4M24S",
+        "explicit": true,
+        "availability": ["STREAM", "DJ"]
+      },
+      "relationships": {
+        "albums": {"data": [{"id": "80000001", "type": "albums"}]}
+      }
+    },
+    {
+      "id": "90000002",
+      "type": "tracks",
+      "attributes": {
+        "title": "Example Song",
+        "isrc": "XXAAA0000001",
+        "duration": "PT1H2M3.5S",
+        "explicit": false,
+        "availability": []
+      },
+      "relationships": {
+        "albums": {
+          "data": [{"id": "80000002", "type": "albums"}, {"id": "80000009", "type": "albums"}]
+        }
+      }
+    }
+  ],
+  "links": {"self": "/tracks?filter%5Bisrc%5D=XXAAA0000001&include=albums"},
+  "included": [
+    {
+      "id": "80000001",
+      "type": "albums",
+      "attributes": {
+        "title": "Example Album",
+        "version": "Deluxe",
+        "barcodeId": "000000000001",
+        "numberOfTrackItems": 12,
+        "availability": ["STREAM"]
+      }
+    },
+    {
+      "id": "80000002",
+      "type": "albums",
+      "attributes": {
+        "title": "Example Hits",
+        "barcodeId": "000000000002",
+        "numberOfTrackItems": 20,
+        "availability": ["STREAM"]
+      }
+    }
+  ]
+}

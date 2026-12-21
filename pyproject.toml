@@ -309,7 +309,12 @@ exhaustive = true
 name = "Adapter modules layers"
 type = "layers"
 containers = ["uyerip.adapters"]
-layers = ["fetch | artwork | tagging | ffmpeg | library_store", "tidal | session_store", "transfer | files"]
+layers = [
+    "fetch | artwork | tagging | ffmpeg | library_store",
+    "tidal | session_store",
+    "http",
+    "transfer | files",
+]
 exhaustive = true
 
 [[tool.importlinter.contracts]]
@@ -406,6 +411,7 @@ type = "forbidden"
 source_modules = [
     "uyerip.adapters.transfer", "uyerip.adapters.files", "uyerip.adapters.ffmpeg",
     "uyerip.adapters.tagging", "uyerip.adapters.library_store", "uyerip.adapters.session_store",
+    "uyerip.adapters.http",
 ]
 forbidden_modules = ["uyerip.adapters.tidal"]
 

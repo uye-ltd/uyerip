@@ -1,0 +1,22 @@
+{
+  "data": [
+    {
+      "id": "80000001",
+      "type": "albums",
+      "attributes": {
+        "title": "Example Album",
+        "barcodeId": "000000000001",
+        "numberOfItems": 13,
+        "numberOfTrackItems": 12,
+        "availability": ["STREAM", "DJ"]
+      },
+      "relationships": {
+        "artists": {"data": [{"id": "7000001", "type": "artists"}]}
+      }
+    }
+  ],
+  "links": {"self": "/albums?include=artists"},
+  "included": [
+    {"id": "7000001", "type": "artists", "attributes": {"name": "Example Artist"}}
+  ]
+}

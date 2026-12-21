@@ -1,9 +1,8 @@
-from collections.abc import Mapping
-from email.utils import parsedate_to_datetime
 from typing import Final, Protocol
 
 import httpx
 
+from uyerip.adapters.http import Params, RetryingHttp
 from uyerip.adapters.tidal.limiter import TokenBucket
 from uyerip.adapters.tidal.schemas import ApiError
 from uyerip.adapters.transfer import RetryPolicy
@@ -18,17 +17,14 @@ from uyerip.services.models import TidalSession
 from uyerip.utils.log import get_logger
 
 API_URL: Final = "https://api.tidal.com/v1"
+OPEN_API_URL: Final = "https://openapi.tidal.com/v2"
 AUTH_URL: Final = "https://auth.tidal.com/v1/oauth2"
-
-RETRY_STATUSES: Final = frozenset({429, 500, 502, 503, 504})
 
 # Tidal reports token problems on 401 with sub-statuses 11000-11999.
 _TOKEN_SUB_STATUSES: Final = range(11000, 12000)
 
 # 401 with this sub-status means "asset is not ready for playback", not a token problem.
 _ASSET_NOT_READY: Final = 4005
-
-type Params = Mapping[str, str | int]
 
 log = get_logger()
 
@@ -39,8 +35,8 @@ def build_client(*, connect_timeout: float, read_timeout: float) -> httpx.AsyncC
     return httpx.AsyncClient(timeout=timeout, follow_redirects=True)
 
 
-class TidalHttp:
-    """Send requests with rate limiting and retries on 429, 5xx, and network errors."""
+class TidalHttp(RetryingHttp):
+    """`RetryingHttp` for Tidal; raises `TidalApiError`."""
 
     def __init__(
         self,
@@ -49,73 +45,7 @@ class TidalHttp:
         retry: RetryPolicy | None = None,
         limiter: TokenBucket | None = None,
     ) -> None:
-        self.client = client
-        self._retry = retry or RetryPolicy()
-        self._limiter = limiter
-
-    async def request(
-        self,
-        method: str,
-        url: str,
-        *,
-        params: Params | None = None,
-        data: Mapping[str, str] | None = None,
-        headers: Mapping[str, str] | None = None,
-    ) -> httpx.Response:
-        """Return the response; raises `TidalApiError` once retries are exhausted."""
-        attempt = 0
-        while True:
-            if self._limiter is not None:
-                await self._limiter.acquire()
-            try:
-                response = await self.client.request(
-                    method, url, params=params, data=data, headers=headers
-                )
-            except httpx.TransportError as error:
-                if attempt >= self._retry.max_retries:
-                    raise TidalApiError(f"Network error from Tidal: {error!r}") from error
-                delay = self._retry.delay(attempt)
-                log.warning(
-                    "tidal request failed, retrying",
-                    method=method,
-                    url=url,
-                    error=type(error).__name__,
-                    attempt=attempt + 1,
-                    delay=round(delay, 2),
-                )
-            else:
-                if response.status_code not in RETRY_STATUSES:
-                    return response
-                if attempt >= self._retry.max_retries:
-                    raise TidalApiError(
-                        f"Tidal returned HTTP {response.status_code} after {attempt + 1} attempts"
-                    )
-                delay = self._retry_after(response) or self._retry.delay(attempt)
-                log.warning(
-                    "tidal request throttled or failed, retrying",
-                    method=method,
-                    url=url,
-                    status=response.status_code,
-                    attempt=attempt + 1,
-                    delay=round(delay, 2),
-                )
-            await self._retry.sleep(delay)
-            attempt += 1
-
-    def _retry_after(self, response: httpx.Response) -> float | None:
-        value = response.headers.get("Retry-After")
-        if value is None:
-            return None
-        try:
-            seconds = float(value)
-        except ValueError:
-            try:
-                moment = parsedate_to_datetime(value)
-            except TypeError, ValueError:
-                return None
-            seconds = (moment - self._retry.now()).total_seconds()
-        # A past date or non-positive delay falls back to the computed backoff.
-        return min(self._retry.max_delay, seconds) if seconds > 0 else None
+        super().__init__(client, service="Tidal", error=TidalApiError, retry=retry, limiter=limiter)
 
 
 class Credentials(Protocol):
@@ -203,7 +133,7 @@ def _raise_for_status(response: httpx.Response, path: str) -> None:
         return
 
     error = parse_error(response)
-    detail = error.user_message or response.reason_phrase
+    detail = error.user_message or error.error_details or response.reason_phrase
     if error.sub_status is not None:
         detail = f"{detail} (subStatus {error.sub_status})"
     if status == httpx.codes.NOT_FOUND:

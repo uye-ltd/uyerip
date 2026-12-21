@@ -199,7 +199,8 @@ class Matcher:
     async def artist(self, artist: SpotifyArtist) -> str:
         """Return the ID of the Tidal artist credited on most of the artist's releases.
 
-        Two releases are enough; one is enough when the names are equal. A tie is an error.
+        Two releases are enough; one is enough when the names are equal. A tie is resolved by the
+        only tied artist with an equal name, and is an error without one.
         """
         albums = await self._albums_with([release.upc for release in artist.releases])
         credited = {
@@ -213,11 +214,15 @@ class Matcher:
             raise NotFoundError(f"{failure}: none of the checked releases is on Tidal")
         top = max(counts.values())
         leaders = [artist_id for artist_id, count in counts.items() if count == top]
+        wanted = title_key(artist.name)
+        namesakes = [artist_id for artist_id in leaders if title_key(names[artist_id]) == wanted]
+        if len(namesakes) == 1:
+            leaders = namesakes
         if len(leaders) > 1:
             tied = ", ".join(sorted(f"{names[item]} ({item})" for item in leaders))
             raise NotFoundError(f"{failure}: the same releases credit several artists: {tied}")
         [leader] = leaders
-        if top < _SURE_RELEASES and title_key(names[leader]) != title_key(artist.name):
+        if top < _SURE_RELEASES and title_key(names[leader]) != wanted:
             raise NotFoundError(f"{failure}: only one release matched, by {names[leader]!r}")
         return leader
 

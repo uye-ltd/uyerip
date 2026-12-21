@@ -305,4 +305,20 @@ async def test_artist_tie_and_missing_releases_fail(
         await matching.artist(_artist("Artist", None))
     catalog.by_upc = [replace(ALBUM_CANDIDATE, artists=(ARTIST, GUEST))]
     with pytest.raises(NotFoundError, match=r"several artists: Artist \(7\), Guest \(8\)"):
-        await matching.artist(_artist("Artist", UPC))
+        await matching.artist(_artist("Renamed", UPC))
+
+
+@pytest.mark.parametrize(("name", "expected"), [("ARTIST", ARTIST.id), ("Guest", GUEST.id)])
+async def test_artist_tie_is_resolved_by_name(
+    catalog: FakeCatalog, spotify: FakeSpotify, name: str, expected: str
+) -> None:
+    catalog.by_upc = [replace(ALBUM_CANDIDATE, artists=(ARTIST, GUEST))]
+
+    assert await matcher(catalog, spotify).artist(_artist(name, UPC)) == expected
+
+
+async def test_artist_tie_of_namesakes_fails(catalog: FakeCatalog, spotify: FakeSpotify) -> None:
+    catalog.by_upc = [replace(ALBUM_CANDIDATE, artists=(ARTIST, replace(GUEST, name="artist")))]
+
+    with pytest.raises(NotFoundError, match="several artists"):
+        await matcher(catalog, spotify).artist(_artist("Artist", UPC))

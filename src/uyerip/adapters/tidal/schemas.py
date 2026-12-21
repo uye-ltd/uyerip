@@ -1,12 +1,13 @@
 import re
 from collections.abc import Sequence
-from datetime import date
+from datetime import date, timedelta
 from typing import Final
 
 from pydantic import BaseModel, ConfigDict, Field
 
 from uyerip.services.models import (
     Album,
+    AlbumCandidate,
     AlbumRef,
     AlbumType,
     Artist,
@@ -18,6 +19,7 @@ from uyerip.services.models import (
     Quality,
     SearchHit,
     Track,
+    TrackCandidate,
     full_title,
     join_artists,
 )
@@ -41,12 +43,24 @@ class TidalModel(BaseModel):
     model_config = ConfigDict(extra="ignore", frozen=True)
 
 
+class ApiErrorEntry(TidalModel):
+    """Entry of a JSON:API `errors` list."""
+
+    detail: str | None = None
+
+
 class ApiError(TidalModel):
-    """Error body of the Tidal API."""
+    """Error body of the Tidal API: flat in v1, an `errors` list in v2."""
 
     status: int | None = None
     sub_status: int | None = Field(default=None, alias="subStatus")
     user_message: str | None = Field(default=None, alias="userMessage")
+    errors: list[ApiErrorEntry] = Field(default_factory=list[ApiErrorEntry])
+
+    @property
+    def error_details(self) -> str:
+        """Details of the v2 errors, joined; empty when there are none."""
+        return "; ".join(entry.detail for entry in self.errors if entry.detail)
 
 
 class ArtistModel(TidalModel):
@@ -100,6 +114,8 @@ class AlbumModel(TidalModel):
     explicit: bool = False
     audio_quality: str | None = Field(default=None, alias="audioQuality")
     type: str | None = None
+    allow_streaming: bool = Field(default=True, alias="allowStreaming")
+    stream_ready: bool | None = Field(default=None, alias="streamReady")
 
 
 class CreatorModel(TidalModel):
@@ -240,6 +256,71 @@ class TokenError(TidalModel):
     error_description: str | None = None
 
 
+class ResourceId(TidalModel):
+    """JSON:API resource identifier of API v2."""
+
+    type: str
+    id: str
+
+
+class Relationship(TidalModel):
+    """JSON:API relationship."""
+
+    data: list[ResourceId] = Field(default_factory=list[ResourceId])
+
+
+class Resource(ResourceId):
+    """JSON:API resource; attributes are validated by type."""
+
+    attributes: dict[str, object] = Field(default_factory=dict[str, object])
+    relationships: dict[str, Relationship] = Field(default_factory=dict[str, Relationship])
+
+    def related(self, name: str) -> list[ResourceId]:
+        """Identifiers of one relationship; empty when it is absent."""
+        relationship = self.relationships.get(name)
+        return [] if relationship is None else relationship.data
+
+
+class Links(TidalModel):
+    """JSON:API pagination links."""
+
+    next: str | None = None
+
+
+class Document(TidalModel):
+    """JSON:API response of API v2."""
+
+    data: list[Resource] = Field(default_factory=list[Resource])
+    included: list[Resource] = Field(default_factory=list[Resource])
+    links: Links = Field(default_factory=Links)
+
+
+class TrackAttributes(TidalModel):
+    """Attributes of a v2 track."""
+
+    title: str
+    version: str | None = None
+    duration: timedelta = timedelta()
+    explicit: bool = False
+    availability: list[str] = Field(default_factory=list[str])
+
+
+class AlbumAttributes(TidalModel):
+    """Attributes of a v2 album."""
+
+    title: str
+    version: str | None = None
+    barcode_id: str | None = Field(default=None, alias="barcodeId")
+    number_of_track_items: int = Field(default=0, alias="numberOfTrackItems")
+    availability: list[str] = Field(default_factory=list[str])
+
+
+class ArtistAttributes(TidalModel):
+    """Attributes of a v2 artist."""
+
+    name: str
+
+
 def to_quality(value: str | None) -> Quality | None:
     """Map Tidal's `audioQuality`; Hi-Res maps to LOSSLESS and unknown values to None."""
     return None if value is None else _QUALITIES.get(value)
@@ -336,6 +417,35 @@ def to_credits(entries: Sequence[CreditModel]) -> Credits:
         lyricists=tuple(roles.pop("Lyricist", [])),
         producers=tuple(roles.pop("Producer", [])),
         other={role: tuple(names) for role, names in roles.items() if names},
+    )
+
+
+def track_candidate(model: TrackModel) -> TrackCandidate:
+    """Map a v1 track; v1 does not give the album's track count, so it is 0."""
+    track = to_track(model)
+    return TrackCandidate(
+        id=track.id,
+        title=track.title,
+        artists=track.artists,
+        album_id=track.album.id,
+        album_title=track.album.title,
+        album_tracktotal=0,
+        duration=track.duration,
+        explicit=track.explicit,
+        streamable=track.streamable,
+    )
+
+
+def album_candidate(model: AlbumModel) -> AlbumCandidate:
+    """Map a v1 album."""
+    album = to_album(model)
+    return AlbumCandidate(
+        id=album.id,
+        title=album.title,
+        artists=album.artists,
+        tracktotal=album.tracktotal,
+        upc=album.upc,
+        streamable=model.allow_streaming and model.stream_ready is not False,
     )
 
 

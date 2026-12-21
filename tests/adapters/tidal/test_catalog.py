@@ -31,6 +31,10 @@ def router(routes: Mapping[str, Route], seen: list[httpx.Request] | None = None)
     return handler
 
 
+def make_catalog(api: TidalApi, *, page_concurrency: int = 4) -> TidalCatalog:
+    return TidalCatalog(api, api, page_concurrency=page_concurrency)
+
+
 def paged(items: list[dict[str, Any]]) -> Callable[[httpx.Request], httpx.Response]:
     def respond(request: httpx.Request) -> httpx.Response:
         offset = int(request.url.params["offset"])
@@ -55,7 +59,7 @@ def track_items(load: Load, count: int) -> list[dict[str, Any]]:
 
 
 async def test_get_track_and_album(make_api: MakeApi, load_fixture: Load) -> None:
-    catalog = TidalCatalog(
+    catalog = make_catalog(
         make_api(
             router(
                 {
@@ -78,7 +82,7 @@ async def test_album_tracks_paginate_beyond_100(make_api: MakeApi, load_fixture:
     items = track_items(load_fixture, 250)
     items.insert(5, {"type": "video", "item": {"id": 1, "title": "clip"}})
     seen: list[httpx.Request] = []
-    catalog = TidalCatalog(
+    catalog = make_catalog(
         make_api(router({"albums/1/items": paged(items)}, seen)), page_concurrency=2
     )
 
@@ -96,14 +100,14 @@ async def test_page_failure_is_raised_plainly(make_api: MakeApi, load_fixture: L
             return httpx.Response(400, json={"userMessage": "bad offset"})
         return paged(items)(request)
 
-    catalog = TidalCatalog(make_api(router({"playlists/abc/items": respond})))
+    catalog = make_catalog(make_api(router({"playlists/abc/items": respond})))
 
     with pytest.raises(TidalApiError, match="bad offset"):
         await catalog.get_playlist_tracks("abc")
 
 
 async def test_unexpected_shape_is_api_error(make_api: MakeApi) -> None:
-    catalog = TidalCatalog(make_api(router({"tracks/1": {"id": "x"}})))
+    catalog = make_catalog(make_api(router({"tracks/1": {"id": "x"}})))
 
     with pytest.raises(TidalApiError, match="Unexpected Tidal response for track 1"):
         await catalog.get_track("1")
@@ -115,7 +119,7 @@ async def test_playlist_and_tracks(make_api: MakeApi, load_fixture: Load) -> Non
         f"playlists/{uuid}": load_fixture("playlist"),
         f"playlists/{uuid}/items": paged(track_items(load_fixture, 3)),
     }
-    catalog = TidalCatalog(make_api(router(routes)))
+    catalog = make_catalog(make_api(router(routes)))
 
     playlist = await catalog.get_playlist(uuid)
     tracks = await catalog.get_playlist_tracks(uuid)
@@ -125,7 +129,7 @@ async def test_playlist_and_tracks(make_api: MakeApi, load_fixture: Load) -> Non
 
 
 async def test_mix(make_api: MakeApi, load_fixture: Load) -> None:
-    catalog = TidalCatalog(
+    catalog = make_catalog(
         make_api(router({"mixes/00ab/items": paged(track_items(load_fixture, 2))}))
     )
 
@@ -146,7 +150,7 @@ async def test_artist_and_albums(make_api: MakeApi, load_fixture: Load) -> None:
         items = [single, album] if request.url.params.get("filter") == "EPSANDSINGLES" else [album]
         return paged(items)(request)
 
-    catalog = TidalCatalog(make_api(router({"artists/7000001/albums": albums})))
+    catalog = make_catalog(make_api(router({"artists/7000001/albums": albums})))
 
     full = await catalog.get_artist_albums("7000001", include_eps_singles=True)
     main = await catalog.get_artist_albums("7000001", include_eps_singles=False)
@@ -172,7 +176,7 @@ async def test_favorites(
 ) -> None:
     items = [{"created": "2026-01-01T00:00:00.000+0000", "item": load_fixture(fixture)}]
     seen: list[httpx.Request] = []
-    catalog = TidalCatalog(make_api(router({f"users/1001/favorites/{kind}": paged(items)}, seen)))
+    catalog = make_catalog(make_api(router({f"users/1001/favorites/{kind}": paged(items)}, seen)))
 
     favorites = await catalog.get_favorites(kind)
 
@@ -187,7 +191,7 @@ async def test_lyrics(make_api: MakeApi, load_fixture: Load) -> None:
         "tracks/2/lyrics": {"trackId": 2, "lyrics": "", "subtitles": None},
         "tracks/3/lyrics": httpx.Response(403, json={"userMessage": "nope"}),
     }
-    catalog = TidalCatalog(make_api(router(routes)))
+    catalog = make_catalog(make_api(router(routes)))
 
     lyrics = await catalog.get_lyrics("1")
 
@@ -200,7 +204,7 @@ async def test_lyrics(make_api: MakeApi, load_fixture: Load) -> None:
 
 async def test_album_credits(make_api: MakeApi, load_fixture: Load) -> None:
     seen: list[httpx.Request] = []
-    catalog = TidalCatalog(
+    catalog = make_catalog(
         make_api(router({"albums/80000001/items/credits": load_fixture("credits")}, seen))
     )
 
@@ -229,7 +233,7 @@ async def test_search(
 ) -> None:
     body = {"limit": 2, "offset": 0, "totalNumberOfItems": 9, "items": [load_fixture(fixture)] * 3}
     seen: list[httpx.Request] = []
-    catalog = TidalCatalog(make_api(router({f"search/{kind}s": body}, seen)))
+    catalog = make_catalog(make_api(router({f"search/{kind}s": body}, seen)))
 
     hits = await catalog.search(kind, "example", 2)
 
@@ -240,7 +244,7 @@ async def test_search(
 
 async def test_search_rejects_other_kinds_and_bad_items(make_api: MakeApi) -> None:
     body = {"limit": 1, "offset": 0, "totalNumberOfItems": 1, "items": [{"id": 1}]}
-    catalog = TidalCatalog(make_api(router({"search/tracks": body})))
+    catalog = make_catalog(make_api(router({"search/tracks": body})))
 
     with pytest.raises(InvalidInputError, match="Cannot search for mix"):
         await catalog.search(ItemKind.MIX, "x", 5)
