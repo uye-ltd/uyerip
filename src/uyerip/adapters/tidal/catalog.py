@@ -28,6 +28,7 @@ from uyerip.services.concurrency import gather_all
 from uyerip.services.errors import InvalidInputError, NotFoundError, TidalApiError
 from uyerip.services.models import (
     Album,
+    AlbumCandidate,
     Credits,
     FavoritesKind,
     ItemKind,
@@ -36,6 +37,7 @@ from uyerip.services.models import (
     Playlist,
     SearchHit,
     Track,
+    TrackCandidate,
 )
 from uyerip.utils.log import get_logger
 
@@ -179,6 +181,22 @@ class TidalCatalog:
             return [mapper(item) for item in page.items[:limit]]
         except ValidationError as error:
             raise TidalApiError(f"Unexpected Tidal response for {path}: {error}") from error
+
+    async def find_tracks(self, isrc: str) -> Sequence[TrackCandidate]:
+        """Find every track with an ISRC; not implemented yet."""
+        raise NotImplementedError
+
+    async def find_albums(self, upcs: Sequence[str]) -> Sequence[AlbumCandidate]:
+        """Find every album with one of the UPCs; not implemented yet."""
+        raise NotImplementedError
+
+    async def search_tracks(self, query: str, limit: int) -> Sequence[TrackCandidate]:
+        """Search for track candidates; not implemented yet."""
+        raise NotImplementedError
+
+    async def search_albums(self, query: str, limit: int) -> Sequence[AlbumCandidate]:
+        """Search for album candidates; not implemented yet."""
+        raise NotImplementedError
 
     async def _item_tracks(self, path: str) -> list[Track]:
         tracks: list[Track] = []

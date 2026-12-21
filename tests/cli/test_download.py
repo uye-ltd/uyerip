@@ -169,7 +169,7 @@ def test_download_invalid_reference_exits_2(fake: FakeRuntime) -> None:
     result = runner.invoke(app, ["download", "not a ref"])
 
     assert result.exit_code == 2
-    assert "Not a Tidal URL or reference" in result.stderr
+    assert "Not a Tidal or Spotify URL or reference" in result.stderr
 
 
 @pytest.mark.parametrize(

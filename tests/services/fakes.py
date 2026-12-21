@@ -1,7 +1,7 @@
 import asyncio
 from collections import Counter
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import UTC, date, datetime
 from pathlib import Path
 
@@ -16,6 +16,7 @@ from uyerip.services.errors import (
 from uyerip.services.jobs import ConversionOptions, ProgressEvent
 from uyerip.services.models import (
     Album,
+    AlbumCandidate,
     AlbumRef,
     Artist,
     Credits,
@@ -27,8 +28,13 @@ from uyerip.services.models import (
     Playlist,
     Quality,
     SearchHit,
+    SpotifyAlbum,
+    SpotifyArtist,
+    SpotifyPlaylist,
+    SpotifyTrack,
     StreamInfo,
     Track,
+    TrackCandidate,
     TrackTags,
 )
 from uyerip.services.numbering import IdentityReader
@@ -84,6 +90,10 @@ class FakeCatalog:
         self.favorites: dict[FavoritesKind, list[Track | Album | Playlist]] = {}
         self.lyrics: dict[str, Lyrics] = {}
         self.hits: list[SearchHit] = []
+        self.by_isrc: dict[str, list[TrackCandidate]] = {}
+        self.by_upc: list[AlbumCandidate] = []
+        self.track_hits: list[TrackCandidate] = []
+        self.album_hits: list[AlbumCandidate] = []
         self.errors: dict[str, BaseException] = {}
         self.calls: Counter[str] = Counter()
         self.gate: asyncio.Event | None = None
@@ -158,6 +168,66 @@ class FakeCatalog:
     async def search(self, kind: ItemKind, query: str, limit: int) -> Sequence[SearchHit]:
         await self._call(f"search:{kind}:{query}:{limit}")
         return self.hits[:limit]
+
+    async def find_tracks(self, isrc: str) -> Sequence[TrackCandidate]:
+        await self._call(f"find_tracks:{isrc}")
+        return self.by_isrc.get(isrc, [])
+
+    async def find_albums(self, upcs: Sequence[str]) -> Sequence[AlbumCandidate]:
+        await self._call(f"find_albums:{','.join(upcs)}")
+        return self.by_upc
+
+    async def search_tracks(self, query: str, limit: int) -> Sequence[TrackCandidate]:
+        await self._call(f"search_tracks:{query}")
+        return self.track_hits[:limit]
+
+    async def search_albums(self, query: str, limit: int) -> Sequence[AlbumCandidate]:
+        await self._call(f"search_albums:{query}")
+        return self.album_hits[:limit]
+
+
+def spotify_id(number: int) -> str:
+    return f"{number:022d}"
+
+
+class FakeSpotify:
+    """In-memory Spotify catalog; `errors` maps call keys such as `get_track:<id>`."""
+
+    def __init__(self) -> None:
+        self.tracks: dict[str, SpotifyTrack] = {}
+        self.albums: dict[str, SpotifyAlbum] = {}
+        self.artists: dict[str, SpotifyArtist] = {}
+        self.playlists: dict[str, SpotifyPlaylist] = {}
+        self.errors: dict[str, BaseException] = {}
+        self.calls: Counter[str] = Counter()
+        self.in_flight = 0
+        self.max_in_flight = 0
+
+    async def _call[T](self, method: str, items: dict[str, T], item_id: str) -> T:
+        key = f"{method}:{item_id}"
+        self.calls[key] += 1
+        self.in_flight += 1
+        self.max_in_flight = max(self.max_in_flight, self.in_flight)
+        await asyncio.sleep(0)
+        self.in_flight -= 1
+        if key in self.errors:
+            raise self.errors[key]
+        if item_id not in items:
+            raise NotFoundError(f"Spotify item {item_id} not found")
+        return items[item_id]
+
+    async def get_track(self, track_id: str) -> SpotifyTrack:
+        return await self._call("get_track", self.tracks, track_id)
+
+    async def get_album(self, album_id: str) -> SpotifyAlbum:
+        return await self._call("get_album", self.albums, album_id)
+
+    async def get_artist_releases(self, artist_id: str, limit: int) -> SpotifyArtist:
+        artist = await self._call("get_artist_releases", self.artists, artist_id)
+        return replace(artist, releases=artist.releases[:limit])
+
+    async def get_playlist(self, playlist_id: str) -> SpotifyPlaylist:
+        return await self._call("get_playlist", self.playlists, playlist_id)
 
 
 class FakeStreams:
@@ -364,6 +434,7 @@ class Harness:
     cancel: EventToken = field(default_factory=EventToken)
     covers_saved: list[Path] = field(default_factory=list)
     cover_save_error: OSError | None = None
+    spotify: FakeSpotify | None = None
 
     def save_cover(self, data: bytes, path: Path) -> None:
         if self.cover_save_error is not None:
@@ -383,4 +454,5 @@ class Harness:
             clock=FakeClock(),
             library=CountingLibraryStore(self.tagger.read_identity),
             save_cover=self.save_cover,
+            spotify=self.spotify,
         )

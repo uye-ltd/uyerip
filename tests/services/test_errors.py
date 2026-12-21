@@ -11,6 +11,8 @@ from uyerip.services.errors import (
     PlaybackDeniedError,
     RunCancelledError,
     ServiceError,
+    SpotifyApiError,
+    SpotifyAuthRequiredError,
     StorageError,
     TidalApiError,
     ToolMissingError,
@@ -33,6 +35,8 @@ from uyerip.services.errors import (
         (NotStreamableError, 1),
         (AssetNotReadyError, 1),
         (PlaybackDeniedError, 9),
+        (SpotifyApiError, 10),
+        (SpotifyAuthRequiredError, 11),
     ],
 )
 def test_exit_codes(error: type[ServiceError], exit_code: int) -> None:

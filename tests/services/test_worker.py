@@ -11,6 +11,7 @@ from uyerip.services.errors import (
     NotFoundError,
     PlaybackDeniedError,
     RunCancelledError,
+    SpotifyApiError,
     TidalApiError,
 )
 from uyerip.services.jobs import DownloadRequest
@@ -67,6 +68,7 @@ OUTCOMES: dict[str, BaseException | RunReport] = {
     "invalid": InvalidInputError("bad option"),
     "missing": NotFoundError("gone"),
     "api": TidalApiError("down"),
+    "spotify": SpotifyApiError("down"),
     "auth": AuthRequiredError("log in"),
     "denied": PlaybackDeniedError("no playback"),
     "disk": OSError("disk"),
@@ -92,11 +94,12 @@ async def test_serve_classifies_outcomes() -> None:
         Source([*handles.values(), unreadable]), execute, reports, EventToken(), FakeClock()
     )
 
-    assert stats == WorkerStats(acked=4, requeued=5, rejected=2)
+    assert stats == WorkerStats(acked=4, requeued=6, rejected=2)
     assert [name for name, h in handles.items() if h.acked] == ["ok", "invalid", "missing"]
     assert unreadable.acked
     assert {name: h.requeue for name, h in handles.items() if h.requeue is not None} == {
         "api": True,
+        "spotify": True,
         "auth": True,
         "denied": False,
         "disk": True,

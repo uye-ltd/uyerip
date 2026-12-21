@@ -197,6 +197,7 @@ class DownloadOptions:
     artist: ArtistOptions = field(default_factory=ArtistOptions)
     require_flac: bool = False
     verify_existing: bool = True
+    match_by_title: bool = False
 
     def __post_init__(self) -> None:
         if self.verification_retries < 0:
@@ -234,6 +235,7 @@ class DownloadOptions:
             "artist": _artist_to_dict(self.artist),
             "require_flac": self.require_flac,
             "verify_existing": self.verify_existing,
+            "match_by_title": self.match_by_title,
         }
 
     @classmethod
@@ -260,6 +262,7 @@ class DownloadOptions:
             artist=_artist_from(reader, base.artist),
             require_flac=reader.flag("require_flac", base.require_flac),
             verify_existing=reader.flag("verify_existing", base.verify_existing),
+            match_by_title=reader.flag("match_by_title", base.match_by_title),
         )
 
 

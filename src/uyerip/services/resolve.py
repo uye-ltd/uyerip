@@ -1,14 +1,22 @@
 import asyncio
-import re
-import unicodedata
-from collections.abc import AsyncIterator, Coroutine, Iterable, Mapping, Sequence
+from collections.abc import AsyncIterator, Callable, Coroutine, Iterable, Mapping, Sequence
 from dataclasses import dataclass, replace
+from itertools import batched
 from pathlib import Path
 from typing import Any, Final
 
 from uyerip.services.concurrency import TaskCache, first_error, gather_all
-from uyerip.services.errors import NotFoundError, NotStreamableError, TidalApiError, error_kind
+from uyerip.services.errors import (
+    SPOTIFY_SETUP_HINT,
+    NotFoundError,
+    NotStreamableError,
+    SpotifyApiError,
+    SpotifyAuthRequiredError,
+    TidalApiError,
+    error_kind,
+)
 from uyerip.services.jobs import DownloadOptions
+from uyerip.services.match import ARTIST_RELEASES, Match, Matcher, describe, title_key
 from uyerip.services.models import (
     Album,
     Credits,
@@ -19,6 +27,9 @@ from uyerip.services.models import (
     Playlist,
     PlaylistContext,
     Quality,
+    Service,
+    SpotifyEntry,
+    SpotifyPlaylist,
     Track,
     TrackJob,
     TrackOutcome,
@@ -31,17 +42,18 @@ from uyerip.services.naming import (
     resolve_collision,
     track_location,
 )
-from uyerip.services.ports import Catalog
+from uyerip.services.ports import Catalog, SpotifyCatalog
 
 # Errors that fail one reference or track; any other error aborts the run.
-ITEM_ERRORS: Final = (NotFoundError, NotStreamableError, TidalApiError)
+ITEM_ERRORS: Final = (NotFoundError, NotStreamableError, TidalApiError, SpotifyApiError)
 
 PLAYLIST_CHUNK: Final = 50
 
+# Playlist entries matched at the same time.
+MATCH_CONCURRENCY: Final = 8
+
 # Turns a stem into a path, so collisions ignore the extension that the stream decides later.
 _STEM_MARK: Final = ".track"
-
-_NON_WORD: Final = re.compile(r"[\W_]+")
 
 
 @dataclass(frozen=True, slots=True)
@@ -54,15 +66,18 @@ class ResolvedItem:
     failed: tuple[TrackOutcome, ...] = ()
 
 
+@dataclass(frozen=True, slots=True)
+class _PlaylistTrack:
+    """Tidal track at a playlist position."""
+
+    position: int
+    track: Track
+    warnings: tuple[str, ...] = ()
+
+
 def job_key(job: TrackJob) -> Path:
     """Location of a job without its extension; equal keys mean one file."""
     return job.directory / job.stem
-
-
-def title_key(title: str) -> str:
-    """Normalize an album title for duplicate detection."""
-    text = unicodedata.normalize("NFKC", title).casefold()
-    return " ".join(_NON_WORD.sub(" ", text).split())
 
 
 def dedupe_albums(albums: Iterable[Album]) -> list[Album]:
@@ -96,8 +111,15 @@ class Resolver:
     Full albums and credits are fetched once per album ID, and paths are unique across the run.
     """
 
-    def __init__(self, catalog: Catalog, options: DownloadOptions) -> None:
+    def __init__(
+        self,
+        catalog: Catalog,
+        options: DownloadOptions,
+        spotify: SpotifyCatalog | None = None,
+    ) -> None:
         self._catalog = catalog
+        self._spotify = spotify
+        self._matching = asyncio.Semaphore(MATCH_CONCURRENCY)
         self._options = options
         self._root = options.output_dir or Path()
         self._albums: TaskCache[Album] = TaskCache()
@@ -120,8 +142,10 @@ class Resolver:
     async def resolve(self, ref: ItemRef) -> AsyncIterator[ResolvedItem]:
         """Resolve one reference; item errors become failed items instead of raising."""
         match ref.kind:
+            case _ if ref.service is Service.SPOTIFY:
+                items = self._from_spotify(ref)
             case ItemKind.ARTIST:
-                items = self._artist(ref)
+                items = self._artist(ref.id, ref)
             case ItemKind.FAVORITES:
                 items = self._favorites(ref)
             case _:
@@ -136,7 +160,7 @@ class Resolver:
         catalog = self._catalog
         match ref.kind:
             case ItemKind.TRACK:
-                yield await self._track(await catalog.get_track(ref.id), ref)
+                yield await self._track_by_id(ref.id, ref)
             case ItemKind.ALBUM:
                 yield await self._album(ref.id, ref)
             case ItemKind.PLAYLIST:
@@ -152,13 +176,104 @@ class Resolver:
                 ):
                     yield item
 
-    async def _artist(self, ref: ItemRef) -> AsyncIterator[ResolvedItem]:
+    async def _from_spotify(self, ref: ItemRef) -> AsyncIterator[ResolvedItem]:
+        """Find the Tidal counterpart of a Spotify item and resolve it with `ref` as the source."""
+        spotify = self._spotify
+        if spotify is None:
+            raise SpotifyAuthRequiredError(f"Spotify is not configured: {SPOTIFY_SETUP_HINT}")
+        matcher = Matcher(self._catalog, spotify, by_title=self._options.match_by_title)
+        match ref.kind:
+            case ItemKind.TRACK:
+                found = await matcher.track(await spotify.get_track(ref.id))
+                yield await self._matched(ItemKind.TRACK, found, ref, self._track_by_id)
+            case ItemKind.ALBUM:
+                found = await matcher.album(await spotify.get_album(ref.id))
+                yield await self._matched(ItemKind.ALBUM, found, ref, self._album)
+            case ItemKind.ARTIST:
+                artist = await spotify.get_artist_releases(ref.id, ARTIST_RELEASES)
+                async for item in self._artist(await matcher.artist(artist), ref):
+                    yield item
+            case _:
+                playlist = await spotify.get_playlist(ref.id)
+                async for item in self._spotify_playlist(playlist, spotify, matcher, ref):
+                    yield item
+
+    async def _matched(
+        self,
+        kind: ItemKind,
+        found: Match,
+        source: ItemRef,
+        resolve: Callable[[str, ItemRef], Coroutine[Any, Any, ResolvedItem]],
+    ) -> ResolvedItem:
+        """Resolve a matched Tidal item, adding the match warnings to its jobs and failures."""
+        work = resolve(found.id, source)
+        item = await _guarded(ItemRef(kind, found.id), found.title, source, work)
+        return replace(
+            item,
+            jobs=tuple(replace(job, warnings=found.warnings) for job in item.jobs),
+            failed=tuple(replace(outcome, warnings=found.warnings) for outcome in item.failed),
+        )
+
+    async def _spotify_playlist(
+        self,
+        found: SpotifyPlaylist,
+        spotify: SpotifyCatalog,
+        matcher: Matcher,
+        ref: ItemRef,
+    ) -> AsyncIterator[ResolvedItem]:
+        last = max((entry.position for entry in found.entries), default=0)
+        playlist = Playlist(found.id, found.title, found.owner, max(found.total, last))
+        if not found.entries and not found.truncated:
+            yield ResolvedItem(ref, found.title)
+
+        # Matching a chunk only when it is needed lets the first downloads start early.
+        for chunk in batched(found.entries, PLAYLIST_CHUNK, strict=False):
+            entries = await gather_all(
+                self._match_entry(entry, spotify, matcher, ref) for entry in chunk
+            )
+            yield await self._playlist_chunk(playlist, ref, entries, ref)
+
+        if found.truncated:
+            size = f"{last} of {found.total}" if found.total > last else str(last)
+            error = SpotifyApiError(
+                f"Spotify listed only the first {size} entries of {found.title!r}; "
+                "copy the playlist into your own account to download the rest"
+            )
+            yield _failed_item(ref, found.title, error, ref)
+
+    async def _match_entry(
+        self,
+        entry: SpotifyEntry,
+        spotify: SpotifyCatalog,
+        matcher: Matcher,
+        source: ItemRef,
+    ) -> _PlaylistTrack | TrackOutcome:
+        if entry.id is None:
+            name = describe(entry.title, entry.artists)
+            missing = NotFoundError(f"{name} is a local file or no longer on Spotify")
+            return failed_outcome(source, entry.title, missing, source)
+
+        ref = ItemRef(ItemKind.TRACK, entry.id, Service.SPOTIFY)
+        warnings: tuple[str, ...] = ()
+        async with self._matching:
+            try:
+                found = await matcher.track(entry.track or await spotify.get_track(entry.id))
+                ref, warnings = ItemRef(ItemKind.TRACK, found.id), found.warnings
+                track = await self._catalog.get_track(found.id)
+            except ITEM_ERRORS as error:
+                return replace(
+                    failed_outcome(ref, entry.title, error, source),
+                    warnings=warnings,
+                )
+        return _PlaylistTrack(entry.position, track, warnings)
+
+    async def _artist(self, artist_id: str, ref: ItemRef) -> AsyncIterator[ResolvedItem]:
         options = self._options.artist
         albums: Sequence[Album] = await self._catalog.get_artist_albums(
-            ref.id, include_eps_singles=options.include_eps_singles
+            artist_id, include_eps_singles=options.include_eps_singles
         )
         if options.main_artist_only:
-            albums = [album for album in albums if ref.id in {a.id for a in album.artists}]
+            albums = [album for album in albums if artist_id in {a.id for a in album.artists}]
         if options.dedupe_titles:
             albums = dedupe_albums(albums)
         for album in albums:
@@ -183,6 +298,9 @@ class Resolver:
         tracks = await self._catalog.get_playlist_tracks(playlist.id)
         async for item in self._playlist(playlist, tracks, source):
             yield item
+
+    async def _track_by_id(self, track_id: str, source: ItemRef) -> ResolvedItem:
+        return await self._track(await self._catalog.get_track(track_id), source)
 
     async def _track(self, track: Track, source: ItemRef) -> ResolvedItem:
         album = await self._album_of(track.album.id)
@@ -220,19 +338,23 @@ class Resolver:
         ref = ItemRef(kind, playlist.id)
         if not tracks:
             yield ResolvedItem(ref, playlist.title)
-        for offset in range(0, len(tracks), PLAYLIST_CHUNK):
-            chunk = tracks[offset : offset + PLAYLIST_CHUNK]
-            yield await self._playlist_chunk(playlist, ref, chunk, source, offset)
+        entries = (_PlaylistTrack(position, track) for position, track in enumerate(tracks, 1))
+        for chunk in batched(entries, PLAYLIST_CHUNK, strict=False):
+            yield await self._playlist_chunk(playlist, ref, chunk, source)
 
     async def _playlist_chunk(
         self,
         playlist: Playlist,
         ref: ItemRef,
-        tracks: Sequence[Track],
+        entries: Sequence[_PlaylistTrack | TrackOutcome],
         source: ItemRef,
-        offset: int,
     ) -> ResolvedItem:
-        album_ids = list(dict.fromkeys(track.album.id for track in tracks))
+        """Place the tracks of one chunk; entries that already failed are passed through."""
+        album_ids = list(
+            dict.fromkeys(
+                entry.track.album.id for entry in entries if isinstance(entry, _PlaylistTrack)
+            )
+        )
         fetched_albums, fetched_credits = await asyncio.gather(
             gather_all(map(self._album_or_error, album_ids)),
             gather_all(map(self._credits_of, album_ids)),
@@ -240,23 +362,27 @@ class Resolver:
         albums = dict(zip(album_ids, fetched_albums, strict=True))
         credits_of = dict(zip(album_ids, fetched_credits, strict=True))
 
-        entries: list[TrackJob] = []
+        jobs: list[TrackJob] = []
         failed: list[TrackOutcome] = []
-        for position, track in enumerate(tracks, start=offset + 1):
+        for entry in entries:
+            if isinstance(entry, TrackOutcome):
+                failed.append(entry)
+                continue
+            track = entry.track
             album = albums[track.album.id]
             if isinstance(album, Exception):
-                failed.append(failed_outcome(track.ref, track.title, album, source))
+                outcome = failed_outcome(track.ref, track.title, album, source)
+                failed.append(replace(outcome, warnings=entry.warnings))
                 continue
             credits_by_track = credits_of[album.id]
-            context = self._context(playlist, ref, position)
-            entries.append(
-                self._place(track, album, source, credits_by_track.get(track.id), context)
-            )
+            context = self._context(playlist, ref, entry.position)
+            job = self._place(track, album, source, credits_by_track.get(track.id), context)
+            jobs.append(replace(job, warnings=entry.warnings))
 
         return ResolvedItem(
             ref,
             playlist.title,
-            jobs=self._new_jobs(entries),
+            jobs=self._new_jobs(jobs),
             failed=tuple(failed),
         )
 

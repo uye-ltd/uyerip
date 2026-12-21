@@ -12,6 +12,7 @@ from uyerip.services.errors import (
     NotStreamableError,
     PlaybackDeniedError,
     RunCancelledError,
+    SpotifyApiError,
     TidalApiError,
     ToolMissingError,
 )
@@ -22,6 +23,7 @@ from uyerip.services.ports import CancelToken, Clock, JobHandle, JobSource, Repo
 # Errors that another attempt, possibly on another worker, may not meet again.
 TRANSIENT_ERRORS: Final = (
     TidalApiError,
+    SpotifyApiError,
     AuthRequiredError,
     ToolMissingError,
     JournalError,

@@ -46,6 +46,7 @@ from uyerip.services.models import (
     OutcomeStatus,
     Quality,
     RunReport,
+    Service,
     StreamInfo,
     TrackJob,
     TrackOutcome,
@@ -71,6 +72,7 @@ from uyerip.services.ports import (
     Clock,
     LibraryStore,
     ProgressSink,
+    SpotifyCatalog,
     StreamProvider,
     Tagger,
     Transcoder,
@@ -89,7 +91,10 @@ FATAL_ERRORS: Final = (AuthRequiredError, ToolMissingError, JournalError)
 
 @dataclass(frozen=True, slots=True)
 class DownloadPorts:
-    """Adapters used to download, verify, identify and publish audio."""
+    """Adapters used to download, verify, identify and publish audio.
+
+    Without `spotify`, Spotify references fail and the rest of the run continues.
+    """
 
     catalog: Catalog
     streams: StreamProvider
@@ -101,6 +106,7 @@ class DownloadPorts:
     save_cover: Callable[[bytes, Path], None]
     library: LibraryStore
     run_blocking: BlockingRunner = asyncio.to_thread
+    spotify: SpotifyCatalog | None = None
 
 
 def conversion_target(source: Path, options: ConversionOptions) -> Path:
@@ -176,7 +182,7 @@ class _Run:
         self._root = root
         self._ports = ports
         self._sink = sink
-        self._resolver = Resolver(ports.catalog, request.options)
+        self._resolver = Resolver(ports.catalog, request.options, ports.spotify)
         self._limit = asyncio.Semaphore(request.options.max_concurrent)
         self._order = itertools.count()
         self._outcomes: dict[int, TrackOutcome] = {}
@@ -247,6 +253,7 @@ class _Run:
         source = layout_source(outcome.source)
         if (
             outcome.ref.kind is ItemKind.TRACK
+            and outcome.ref.service is Service.TIDAL
             and source in DIRECT_SOURCES
             and not self._options.force
         ):
@@ -254,7 +261,10 @@ class _Run:
                 matches = await self._local.local_direct(outcome.ref.id, source)
             except (StorageError, OSError) as exc:
                 matches = ()
-                outcome = replace(outcome, warnings=(f"Cannot check local placement: {exc}",))
+                outcome = replace(
+                    outcome,
+                    warnings=(*outcome.warnings, f"Cannot check local placement: {exc}"),
+                )
             if matches:
                 outcome = replace(
                     outcome,
@@ -275,6 +285,7 @@ class _Run:
                 raise
             except Exception as error:  # noqa: BLE001
                 outcome = failed_outcome(job.ref, job.track.title, error, job.source or job.ref)
+        outcome = replace(outcome, warnings=job.warnings + outcome.warnings)
         self._finish(index, outcome)
 
     def _finish(self, index: int, outcome: TrackOutcome) -> None:

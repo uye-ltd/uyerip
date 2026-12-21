@@ -1,6 +1,7 @@
 from typing import ClassVar, Final
 
 LOGIN_HINT: Final = "run 'uyerip auth login' or 'uyerip auth import-desktop'"
+SPOTIFY_SETUP_HINT: Final = "set UYERIP_SPOTIFY__CLIENT_ID and UYERIP_SPOTIFY__CLIENT_SECRET"
 
 
 def error_kind(error: BaseException) -> str:
@@ -37,6 +38,18 @@ class TidalApiError(ServiceError):
     """The Tidal API failed after retries or returned an unexpected response."""
 
     exit_code = 5
+
+
+class SpotifyApiError(ServiceError):
+    """The Spotify API failed or returned an unexpected or incomplete response."""
+
+    exit_code = 10
+
+
+class SpotifyAuthRequiredError(SpotifyApiError):
+    """Spotify is not configured or needs a new login; recorded as a failed item."""
+
+    exit_code = 11
 
 
 class ToolMissingError(ServiceError):

@@ -10,10 +10,12 @@ from uyerip.services._serial import SCHEMA_VERSION, Reader
 from uyerip.services.errors import InvalidInputError
 
 TIDAL_BROWSE_URL: Final = "https://tidal.com/browse"
+SPOTIFY_URL: Final = "https://open.spotify.com"
 
 _NUMERIC_ID: Final = re.compile(r"\d+")
 UUID_PATTERN: Final = re.compile(r"[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}", re.IGNORECASE)
 _MIX_ID: Final = re.compile(r"[0-9a-z]+", re.IGNORECASE)
+_SPOTIFY_ID: Final = re.compile(r"[0-9A-Za-z]{22}")
 
 
 class Quality(StrEnum):
@@ -53,6 +55,13 @@ def best_quality(qualities: Sequence[Quality]) -> Quality | None:
     return max(qualities, key=lambda quality: quality.rank, default=None)
 
 
+class Service(StrEnum):
+    """Music service that a reference belongs to."""
+
+    TIDAL = "tidal"
+    SPOTIFY = "spotify"
+
+
 class ItemKind(StrEnum):
     """Kind of item a reference points to."""
 
@@ -62,6 +71,9 @@ class ItemKind(StrEnum):
     MIX = "mix"
     ARTIST = "artist"
     FAVORITES = "favorites"
+
+
+SPOTIFY_KINDS: Final = (ItemKind.TRACK, ItemKind.ALBUM, ItemKind.ARTIST, ItemKind.PLAYLIST)
 
 
 class FavoritesKind(StrEnum):
@@ -74,42 +86,55 @@ class FavoritesKind(StrEnum):
 
 @dataclass(frozen=True, slots=True)
 class ItemRef:
-    """Reference to a Tidal item; for favorites the ID is a `FavoritesKind` value."""
+    """Reference to an item of a service; for favorites the ID is a `FavoritesKind` value."""
 
     kind: ItemKind
     id: str
+    service: Service = Service.TIDAL
 
     def __post_init__(self) -> None:
-        if not _valid_id(self.kind, self.id):
+        if self.service is Service.SPOTIFY:
+            if self.kind not in SPOTIFY_KINDS:
+                raise InvalidInputError(f"Spotify {self.kind} references are not supported")
+            if _SPOTIFY_ID.fullmatch(self.id) is None:
+                raise InvalidInputError(f"Invalid Spotify {self.kind} ID {self.id!r}")
+        elif not _valid_id(self.kind, self.id):
             raise InvalidInputError(f"Invalid {self.kind} ID {self.id!r}")
 
     def __str__(self) -> str:
-        return f"{self.kind}:{self.id}"
+        text = f"{self.kind}:{self.id}"
+        return text if self.service is Service.TIDAL else f"{self.service}:{text}"
 
     @property
     def url(self) -> str | None:
-        """Canonical Tidal URL; None for favorites."""
+        """Canonical URL of the item on its service; None for favorites."""
+        if self.service is Service.SPOTIFY:
+            return f"{SPOTIFY_URL}/{self.kind}/{self.id}"
         if self.kind is ItemKind.FAVORITES:
             return None
         return f"{TIDAL_BROWSE_URL}/{self.kind}/{self.id}"
 
     @classmethod
     def parse(cls, text: str) -> ItemRef:
-        """Parse the `kind:id` form."""
-        kind, separator, item_id = text.strip().partition(":")
+        """Parse the `kind:id` form, or `spotify:kind:id` for a Spotify item."""
+        service, rest = Service.TIDAL, text.strip()
+        prefix, _, tail = rest.partition(":")
+        if tail and prefix.strip().lower() == Service.SPOTIFY:
+            service, rest = Service.SPOTIFY, tail
+        kind, separator, item_id = rest.partition(":")
         if not separator:
             raise InvalidInputError(f"Expected 'kind:id', got {text!r}")
         try:
             item_kind = ItemKind(kind.strip().lower())
         except ValueError:
-            allowed = ", ".join(ItemKind)
+            allowed = ", ".join(ItemKind if service is Service.TIDAL else SPOTIFY_KINDS)
             raise InvalidInputError(
                 f"Unknown item kind {kind!r} in {text!r}; expected one of {allowed}"
             ) from None
         item_id = item_id.strip()
-        if item_kind in {ItemKind.FAVORITES, ItemKind.PLAYLIST}:
+        if service is Service.TIDAL and item_kind in {ItemKind.FAVORITES, ItemKind.PLAYLIST}:
             item_id = item_id.lower()
-        return cls(item_kind, item_id)
+        return cls(item_kind, item_id, service)
 
 
 def _valid_id(kind: ItemKind, item_id: str) -> bool:
@@ -246,6 +271,108 @@ class Mix:
 
 
 @dataclass(frozen=True, slots=True)
+class TrackCandidate:
+    """Tidal track that may match a Spotify track.
+
+    A track on several albums is one candidate per album. `title` includes the version (see
+    `full_title`); `duration` is in seconds.
+    """
+
+    id: str
+    title: str
+    artists: tuple[Artist, ...]
+    album_id: str
+    album_title: str
+    album_tracktotal: int
+    duration: float = 0
+    explicit: bool = False
+    streamable: bool = True
+
+
+@dataclass(frozen=True, slots=True)
+class AlbumCandidate:
+    """Tidal album that may match a Spotify album; `title` includes the version."""
+
+    id: str
+    title: str
+    artists: tuple[Artist, ...]
+    tracktotal: int
+    upc: str | None = None
+    streamable: bool = True
+
+
+@dataclass(frozen=True, slots=True)
+class SpotifyTrack:
+    """Spotify track with the fields used for matching; `duration` is in seconds."""
+
+    id: str
+    title: str
+    artists: tuple[str, ...]
+    isrc: str | None = None
+    duration: float = 0
+    explicit: bool = False
+    album_title: str = ""
+    album_tracktotal: int = 0
+
+    @property
+    def ref(self) -> ItemRef:
+        """Reference to this track."""
+        return ItemRef(ItemKind.TRACK, self.id, Service.SPOTIFY)
+
+
+@dataclass(frozen=True, slots=True)
+class SpotifyAlbum:
+    """Spotify album; `track_ids` are in album order and may hold only the first tracks."""
+
+    id: str
+    title: str
+    artists: tuple[str, ...]
+    upc: str | None = None
+    tracktotal: int = 0
+    track_ids: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True, slots=True)
+class SpotifyArtist:
+    """Spotify artist with some of the artist's own releases."""
+
+    id: str
+    name: str
+    releases: tuple[SpotifyAlbum, ...] = ()
+
+
+@dataclass(frozen=True, slots=True)
+class SpotifyEntry:
+    """One playlist entry at its 1-based position in the Spotify playlist.
+
+    `id` is None for a local file or a track that Spotify no longer has. `track` is None when the
+    source of the list has no ISRCs; the track is then loaded by ID.
+    """
+
+    position: int
+    title: str
+    artists: tuple[str, ...] = ()
+    id: str | None = None
+    track: SpotifyTrack | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class SpotifyPlaylist:
+    """Spotify playlist; `entries` omit episodes but keep the positions of the other entries.
+
+    `total` is the full length, or 0 when unknown. `truncated` means that entries after the last
+    one are missing.
+    """
+
+    id: str
+    title: str
+    owner: str | None = None
+    entries: tuple[SpotifyEntry, ...] = ()
+    total: int = 0
+    truncated: bool = False
+
+
+@dataclass(frozen=True, slots=True)
 class SearchHit:
     """One search result."""
 
@@ -312,7 +439,7 @@ class PlaylistContext:
 
 @dataclass(frozen=True, slots=True)
 class TrackJob:
-    """Everything needed to download one track."""
+    """Everything needed to download one track; `warnings` are copied to its outcome."""
 
     ref: ItemRef
     track: Track
@@ -325,6 +452,7 @@ class TrackJob:
     cover_id: str | None = None
     credits: Credits | None = None
     source: ItemRef | None = None
+    warnings: tuple[str, ...] = ()
 
     def path(self, extension: str) -> Path:
         """Final file path for a stream extension such as `flac` or `m4a`."""

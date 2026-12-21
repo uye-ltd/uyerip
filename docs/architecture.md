@@ -59,9 +59,11 @@ The root app uses `ServiceErrorGroup` (`cli/errors.py`). It catches `ServiceErro
 | `MediaError` (tagging or conversion failed) | 7 |
 | `StorageError` (library storage) and its subclass `JournalError` (request journal) | 8 |
 | `PlaybackDeniedError` (client not allowed to play streams) | 9 |
+| `SpotifyApiError` | 10 |
+| `SpotifyAuthRequiredError` (Spotify not configured or login expired) | 11 |
 | `RunCancelledError` (cancelled by the user) | 130 |
 
-`NotFoundError` and `NotStreamableError` (exit code 1) are per-track errors: the download use case records them as a failed `TrackOutcome` and continues the run. `AssetNotReadyError` (a `NotStreamableError` for Tidal's 401 subStatus 4005) is also per-track and falls back to a lower quality; when it occurs on every quality of a streamable track, the use case raises `PlaybackDeniedError` (a subclass of `AuthRequiredError`) once instead. `AuthRequiredError`, `PlaybackDeniedError`, and `ToolMissingError` abort a run. A cancelled run returns a partial `RunReport` with `cancelled` set; `require_complete(report)` turns it into `RunCancelledError` (130) and failed tracks into `DownloadIncompleteError` (3).
+`NotFoundError` and `NotStreamableError` (exit code 1) are per-track errors: the download use case records them as a failed `TrackOutcome` and continues the run. `TidalApiError`, `SpotifyApiError`, and `SpotifyAuthRequiredError` raised while resolving are recorded the same way, so Tidal references continue when Spotify is not configured. A Spotify item without a match on Tidal is a `NotFoundError`. `AssetNotReadyError` (a `NotStreamableError` for Tidal's 401 subStatus 4005) is also per-track and falls back to a lower quality; when it occurs on every quality of a streamable track, the use case raises `PlaybackDeniedError` (a subclass of `AuthRequiredError`) once instead. `AuthRequiredError`, `PlaybackDeniedError`, and `ToolMissingError` abort a run. A cancelled run returns a partial `RunReport` with `cancelled` set; `require_complete(report)` turns it into `RunCancelledError` (130) and failed tracks into `DownloadIncompleteError` (3).
 
 Add a subclass with its own `exit_code` for each new kind of expected failure. Unexpected exceptions are not caught and keep their traceback. `ServiceErrorGroup` also logs the error with its traceback to the log file only (`extra=FILE_ONLY`), so the message appears on the console once.
 

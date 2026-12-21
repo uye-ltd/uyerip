@@ -26,11 +26,12 @@ The pages below are generated from public objects in `src/uyerip/`.
 | `uyerip.cli.errors` | Report service errors and set exit codes |
 | `uyerip.services.errors` | Define expected use-case failures |
 | `uyerip.services.models` | Define domain models: items, streams, jobs, outcomes, reports |
-| `uyerip.services.refs` | Parse Tidal URLs and `kind:id` references |
+| `uyerip.services.refs` | Parse Tidal and Spotify URLs and `kind:id` references |
 | `uyerip.services.naming` | Render and sanitize file and folder names |
 | `uyerip.services.jobs` | Define download options, requests, and progress events |
 | `uyerip.services.ports` | Define the interfaces adapters and interfaces implement |
 | `uyerip.services.concurrency` | Race work against a cancel token and share per-key tasks |
+| `uyerip.services.match` | Find the Tidal counterparts of Spotify items |
 | `uyerip.services.resolve` | Turn references into track jobs |
 | `uyerip.services.download` | Download a request: fallback, tagging, conversion, report |
 | `uyerip.services.local` | Inspect local media and cache file checks within a download run |

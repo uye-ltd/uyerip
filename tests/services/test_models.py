@@ -18,6 +18,7 @@ from uyerip.services.models import (
     PlaylistLayout,
     Quality,
     RunReport,
+    Service,
     TidalSession,
     Track,
     TrackJob,
@@ -90,6 +91,23 @@ def test_item_ref_str_and_url() -> None:
     assert ref.url == "https://tidal.com/browse/album/42"
     assert ItemRef(ItemKind.FAVORITES, FavoritesKind.TRACKS).url is None
     assert ItemRef.parse(str(ref)) == ref
+
+
+def test_spotify_ref_round_trip() -> None:
+    ref = ItemRef(ItemKind.PLAYLIST, "37i9dQZF1DXcBWIGoYBM5M", Service.SPOTIFY)
+
+    assert str(ref) == "spotify:playlist:37i9dQZF1DXcBWIGoYBM5M"
+    assert ref.url == "https://open.spotify.com/playlist/37i9dQZF1DXcBWIGoYBM5M"
+    assert ItemRef.parse(str(ref)) == ref
+
+
+def test_spotify_ref_rejects_unsupported_kinds() -> None:
+    with pytest.raises(InvalidInputError, match="Spotify mix references are not supported"):
+        ItemRef(ItemKind.MIX, "0" * 22, Service.SPOTIFY)
+    with pytest.raises(InvalidInputError, match="expected one of track, album, artist, playlist"):
+        ItemRef.parse(f"spotify:show:{'0' * 22}")
+    with pytest.raises(InvalidInputError, match="kind:id"):
+        ItemRef.parse("spotify:track")
 
 
 def test_item_ref_rejects_bad_ids() -> None:

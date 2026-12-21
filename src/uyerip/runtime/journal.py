@@ -24,6 +24,8 @@ _ERROR_SUMMARIES: Final = {
     "OSError": "A file operation failed",
     "PlaybackDeniedError": "Tidal client is not allowed to play streams",
     "RunCancelledError": "Download was cancelled",
+    "SpotifyApiError": "Spotify request failed",
+    "SpotifyAuthRequiredError": "Spotify setup or login is required",
     "StorageError": "Local storage operation failed",
     "TidalApiError": "Tidal request failed",
     "ToolMissingError": "An external download tool is missing",

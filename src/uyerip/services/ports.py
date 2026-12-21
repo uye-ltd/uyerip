@@ -7,6 +7,7 @@ from typing import Protocol
 from uyerip.services.jobs import ConversionOptions, DownloadRequest, ProgressEvent
 from uyerip.services.models import (
     Album,
+    AlbumCandidate,
     Credits,
     DeviceLogin,
     FavoritesKind,
@@ -18,9 +19,14 @@ from uyerip.services.models import (
     Quality,
     RunReport,
     SearchHit,
+    SpotifyAlbum,
+    SpotifyArtist,
+    SpotifyPlaylist,
+    SpotifyTrack,
     StreamInfo,
     TidalSession,
     Track,
+    TrackCandidate,
     TrackTags,
 )
 from uyerip.services.numbering import FileIdentity
@@ -80,6 +86,34 @@ class Catalog(Protocol):
 
     async def search(self, kind: ItemKind, query: str, limit: int) -> Sequence[SearchHit]:
         """Search for tracks, albums, artists, or playlists."""
+
+    async def find_tracks(self, isrc: str) -> Sequence[TrackCandidate]:
+        """Find every track with an ISRC (12 uppercase characters); empty when there is none."""
+
+    async def find_albums(self, upcs: Sequence[str]) -> Sequence[AlbumCandidate]:
+        """Find every album with one of the UPCs, in any order; `upc` is set on the results."""
+
+    async def search_tracks(self, query: str, limit: int) -> Sequence[TrackCandidate]:
+        """Search for tracks with the fields used for matching by title."""
+
+    async def search_albums(self, query: str, limit: int) -> Sequence[AlbumCandidate]:
+        """Search for albums with the fields used for matching by title."""
+
+
+class SpotifyCatalog(Protocol):
+    """Read Spotify metadata; raises `NotFoundError` for missing items and `SpotifyApiError`."""
+
+    async def get_track(self, track_id: str) -> SpotifyTrack:
+        """Fetch one track with its ISRC."""
+
+    async def get_album(self, album_id: str) -> SpotifyAlbum:
+        """Fetch one album with its UPC and at least its first track IDs."""
+
+    async def get_artist_releases(self, artist_id: str, limit: int) -> SpotifyArtist:
+        """Fetch an artist and up to `limit` of the artist's own releases with their UPCs."""
+
+    async def get_playlist(self, playlist_id: str) -> SpotifyPlaylist:
+        """Fetch a playlist and its entries without loading each track."""
 
 
 class StreamProvider(Protocol):

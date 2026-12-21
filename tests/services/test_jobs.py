@@ -65,6 +65,7 @@ FULL_OPTIONS = DownloadOptions(
     artwork=ArtworkOptions(embed=False, embed_px=640, save=False, save_px=320, file_name="f.jpg"),
     metadata=MetadataOptions(embed_lyrics=False, exclude_tags=("COMMENT",)),
     artist=ArtistOptions(include_eps_singles=False, main_artist_only=True, dedupe_titles=False),
+    match_by_title=True,
 )
 
 
@@ -153,6 +154,23 @@ def test_request_without_options_uses_defaults() -> None:
 
     assert DownloadRequest.from_dict(data).options == DownloadOptions()
     assert DownloadRequest.from_dict(data, FULL_OPTIONS).options == FULL_OPTIONS
+
+
+def test_payload_from_before_spotify_support_loads() -> None:
+    data = _json(DownloadRequest("r", (TRACK_REF,)).to_dict())
+    del data["options"]["match_by_title"]
+
+    assert DownloadRequest.from_dict(data) == DownloadRequest("r", (TRACK_REF,))
+
+
+def test_spotify_request_round_trip() -> None:
+    text = "spotify:album:4uLU6hMCjMI75M1A2tKUQC"
+    request = DownloadRequest("r", (ItemRef.parse(text),))
+
+    data = _json(request.to_dict())
+
+    assert data["refs"] == [text]
+    assert DownloadRequest.from_dict(data) == request
 
 
 def test_partial_options_fill_from_defaults() -> None:

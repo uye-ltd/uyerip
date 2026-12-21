@@ -294,6 +294,7 @@ layers = [
     "worker",
     "download",
     "resolve | search | auth | history | local",
+    "match",
     "concurrency",
     "ports",
     "jobs",

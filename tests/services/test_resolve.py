@@ -14,6 +14,7 @@ from uyerip.services.jobs import (
     DownloadOptions,
     MetadataOptions,
 )
+from uyerip.services.match import title_key
 from uyerip.services.models import (
     Album,
     AlbumType,
@@ -28,7 +29,7 @@ from uyerip.services.models import (
     Quality,
 )
 from uyerip.services.naming import NamingOptions
-from uyerip.services.resolve import ResolvedItem, Resolver, dedupe_albums, title_key
+from uyerip.services.resolve import ResolvedItem, Resolver, dedupe_albums
 
 ROOT = Path("/music")
 ALBUM_DIR = ROOT / "Artist - 2020 - Album"
