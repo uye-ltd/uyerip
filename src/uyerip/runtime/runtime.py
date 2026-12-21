@@ -155,15 +155,15 @@ class Runtime:
     async def wait_for_login(self, login: DeviceLogin, cancel: CancelToken) -> TidalSession:
         """Wait until the user approves the login and store the session."""
         return await auth.wait_for_login(
-            self._tidal_stack().auth, login, self.store, self.clock, cancel
+            self._tidal_stack().auth, login, self.store.save_locked, self.clock, cancel
         )
 
     async def import_desktop(self) -> TidalSession:
         """Import and store the session of the Tidal Desktop app."""
         return await auth.import_desktop(
-            lambda: import_desktop_session(now=self.clock.now),
+            lambda: asyncio.to_thread(import_desktop_session, now=self.clock.now),
             self._tidal_stack().auth.complete_session,
-            self.store,
+            self.store.save_locked,
         )
 
     async def auth_status(self) -> AuthStatus:
@@ -172,7 +172,7 @@ class Runtime:
 
     async def logout(self) -> bool:
         """Remove the stored session; returns whether there was one."""
-        return await asyncio.to_thread(auth.logout, self.store)
+        return await auth.logout(self.store.clear_locked)
 
     def _shared_client(self) -> httpx.AsyncClient:
         if self._client is None:

@@ -9,7 +9,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Final
 
-from uyerip.adapters.files import file_lock
+from uyerip.adapters.files import file_lock, run_file_mutation
 from uyerip.services.errors import LOGIN_HINT, AuthRequiredError
 from uyerip.services.models import TidalSession
 
@@ -26,7 +26,7 @@ class JsonSessionStore:
 
     @asynccontextmanager
     async def lock(self) -> AsyncIterator[None]:
-        """Return the lock on `<file>.lock` that guards refreshing the session."""
+        """Return the lock on `<file>.lock` that guards session mutations."""
         await asyncio.to_thread(self.path.parent.mkdir, parents=True, exist_ok=True, mode=DIR_MODE)
         async with file_lock(self.path.with_name(f"{self.path.name}.lock")):
             yield
@@ -59,9 +59,23 @@ class JsonSessionStore:
                 os.unlink(temp_name)
             raise
 
-    def clear(self) -> None:
-        """Remove the stored session."""
-        self.path.unlink(missing_ok=True)
+    def clear(self) -> bool:
+        """Remove the session file and return whether it existed."""
+        try:
+            self.path.unlink()
+        except FileNotFoundError:
+            return False
+        return True
+
+    async def save_locked(self, session: TidalSession) -> None:
+        """Store the session under the inter-process lock."""
+        async with self.lock():
+            await run_file_mutation(self.save, session)
+
+    async def clear_locked(self) -> bool:
+        """Remove the session file under the inter-process lock."""
+        async with self.lock():
+            return await run_file_mutation(self.clear)
 
 
 def _to_dict(session: TidalSession) -> dict[str, object]:

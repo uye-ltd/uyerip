@@ -2,6 +2,7 @@ import base64
 import json
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import Never
 
 import pytest
 
@@ -102,3 +103,17 @@ def test_no_tokens(tmp_path: Path) -> None:
 def test_decode_jwt_claims_rejects_malformed(token: str) -> None:
     with pytest.raises(ValueError, match="JWT"):
         decode_jwt_claims(token)
+
+
+@pytest.mark.parametrize("operation", ["glob", "read_bytes"])
+def test_desktop_storage_io_error(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, operation: str
+) -> None:
+    (tmp_path / "data.ldb").touch()
+
+    def fail(path: Path, *args: object) -> Never:
+        raise PermissionError(13, "Permission denied", path)
+
+    monkeypatch.setattr(Path, operation, fail)
+    with pytest.raises(AuthRequiredError, match=str(tmp_path)):
+        import_desktop_session(tmp_path)

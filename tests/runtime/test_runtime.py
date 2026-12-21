@@ -1,9 +1,11 @@
 import asyncio
 import json
 import os
-from collections.abc import Callable
+from collections.abc import AsyncIterator, Callable
+from contextlib import asynccontextmanager
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from threading import get_ident
 from typing import Any
 
 import httpx
@@ -99,7 +101,41 @@ async def test_auth_status_and_logout_need_no_network(tmp_path: Path) -> None:
         assert (await runtime.auth_status()).logged_in is False
 
 
-async def test_login_flow_stores_the_session(tmp_path: Path) -> None:
+async def test_logout_removes_corrupt_session(tmp_path: Path) -> None:
+    settings = settings_in(tmp_path)
+    path = tmp_path / "session.json"
+    path.write_text("invalid", encoding="utf-8")
+    async with runtime_with(settings, refuse) as runtime:
+        assert await runtime.logout() is True
+        assert not path.exists()
+
+
+def watch_session_write(runtime: Runtime, monkeypatch: pytest.MonkeyPatch) -> list[str]:
+    events: list[str] = []
+    loop_thread = get_ident()
+    save_session = runtime.store.save
+
+    @asynccontextmanager
+    async def lock() -> AsyncIterator[None]:
+        events.append("acquire")
+        try:
+            yield
+        finally:
+            events.append("release")
+
+    def save(session: TidalSession) -> None:
+        assert get_ident() != loop_thread
+        events.append("save")
+        save_session(session)
+
+    monkeypatch.setattr(runtime.store, "lock", lock)
+    monkeypatch.setattr(runtime.store, "save", save)
+    return events
+
+
+async def test_login_flow_stores_the_session(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     def handler(request: httpx.Request) -> httpx.Response:
         if request.url.path.endswith("device_authorization"):
             return httpx.Response(200, json=fixture("device_authorization"))
@@ -107,9 +143,11 @@ async def test_login_flow_stores_the_session(tmp_path: Path) -> None:
         return httpx.Response(200, json=fixture("token"))
 
     async with runtime_with(settings_in(tmp_path), handler) as runtime:
+        events = watch_session_write(runtime, monkeypatch)
         login = await runtime.start_login()
         session = await runtime.wait_for_login(login, EventCancelToken())
 
+        assert events == ["acquire", "save", "release"]
         assert login.user_code == "ABCDE"
         assert session.user_id == "1001"
         assert session.expires_at == NOW + timedelta(seconds=604800)
@@ -126,7 +164,14 @@ async def test_import_desktop_completes_and_stores_the_session(
         user_id="1001",
         country_code="XX",
     )
-    monkeypatch.setattr("uyerip.runtime.runtime.import_desktop_session", lambda **_: incomplete)
+    loop_thread = get_ident()
+
+    def load(*, now: Callable[[], datetime]) -> TidalSession:
+        assert get_ident() != loop_thread
+        assert now() == NOW
+        return incomplete
+
+    monkeypatch.setattr("uyerip.runtime.runtime.import_desktop_session", load)
 
     def handler(request: httpx.Request) -> httpx.Response:
         assert request.url.path.endswith("/sessions")
@@ -134,7 +179,10 @@ async def test_import_desktop_completes_and_stores_the_session(
         return httpx.Response(200, json=fixture("session"))
 
     async with runtime_with(settings_in(tmp_path), handler) as runtime:
+        events = watch_session_write(runtime, monkeypatch)
         session = await runtime.import_desktop()
+
+        assert events == ["acquire", "save", "release"]
 
         assert session.country_code == "US"
         assert runtime.store.load() == session

@@ -138,8 +138,8 @@ class SessionStore(Protocol):
     def save(self, session: TidalSession) -> None:
         """Store the session atomically."""
 
-    def clear(self) -> None:
-        """Remove the stored session."""
+    def clear(self) -> bool:
+        """Remove the session file and return whether it existed."""
 
 
 class AuthGateway(Protocol):

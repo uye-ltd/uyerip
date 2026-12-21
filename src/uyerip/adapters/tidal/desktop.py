@@ -63,7 +63,10 @@ def decode_jwt_claims(token: str) -> dict[str, object]:
 def _scan(files: Iterable[Path], pattern: re.Pattern[str]) -> Iterator[_Jwt]:
     seen: set[str] = set()
     for path in files:
-        raw = path.read_bytes().decode("utf-8", errors="replace")
+        try:
+            raw = path.read_bytes().decode("utf-8", errors="replace")
+        except OSError as error:
+            raise AuthRequiredError(f"Unable to read Tidal Desktop storage file {path}") from error
         for match in pattern.finditer(raw):
             token = _NOT_JWT.sub("", match.group(1))
             if token in seen:
@@ -85,9 +88,14 @@ def import_desktop_session(
     A refresh token of the same user is kept when the app stored one. The user ID and country
     come from the token claims (`uid`, `cc`) and the client ID from `cid`.
     """
-    files = (
-        sorted([*directory.glob("*.log"), *directory.glob("*.ldb")]) if directory.is_dir() else []
-    )
+    try:
+        files = (
+            sorted([*directory.glob("*.log"), *directory.glob("*.ldb")])
+            if directory.is_dir()
+            else []
+        )
+    except OSError as error:
+        raise AuthRequiredError(f"Unable to list Tidal Desktop storage in {directory}") from error
     if not files:
         raise AuthRequiredError(
             f"No Tidal Desktop storage in {directory}; install Tidal Desktop and log in, "

@@ -31,8 +31,16 @@ class MemoryStore:
     def save(self, session: TidalSession) -> None:
         self.session = session
 
-    def clear(self) -> None:
+    def clear(self) -> bool:
+        existed = self.session is not None
         self.session = None
+        return existed
+
+    async def save_locked(self, session: TidalSession) -> None:
+        self.save(session)
+
+    async def clear_locked(self) -> bool:
+        return self.clear()
 
 
 class PollingAuth:
@@ -57,7 +65,7 @@ async def test_login_polls_until_approved() -> None:
     store = MemoryStore()
 
     login = await start_login(auth)
-    session = await wait_for_login(auth, login, store, FakeClock(), EventToken())
+    session = await wait_for_login(auth, login, store.save_locked, FakeClock(), EventToken())
 
     assert (session, store.session, auth.polls) == (SESSION, SESSION, 3)
 
@@ -66,7 +74,9 @@ async def test_login_expires() -> None:
     expired = DeviceLogin("u", "c", "d", 0, NOW)
 
     with pytest.raises(AuthRequiredError, match="expired"):
-        await wait_for_login(PollingAuth(9), expired, MemoryStore(), FakeClock(), EventToken())
+        await wait_for_login(
+            PollingAuth(9), expired, MemoryStore().save_locked, FakeClock(), EventToken()
+        )
 
 
 async def test_login_cancelled() -> None:
@@ -75,22 +85,25 @@ async def test_login_cancelled() -> None:
     asyncio.get_running_loop().call_later(0.01, token.cancel)
 
     with pytest.raises(RunCancelledError):
-        await wait_for_login(PollingAuth(9), waiting, MemoryStore(), FakeClock(), token)
+        await wait_for_login(PollingAuth(9), waiting, MemoryStore().save_locked, FakeClock(), token)
 
 
 async def test_import_desktop_completes_and_saves() -> None:
     store = MemoryStore()
     partial = TidalSession("desktop", None, NOW, "", "")
 
+    async def load() -> TidalSession:
+        return partial
+
     async def complete(session: TidalSession) -> TidalSession:
         assert session is partial
         return SESSION
 
-    assert await import_desktop(lambda: partial, complete, store) == SESSION
+    assert await import_desktop(load, complete, store.save_locked) == SESSION
     assert store.session == SESSION
 
 
-def test_status_and_logout() -> None:
+async def test_status_and_logout() -> None:
     store = MemoryStore(SESSION)
     clock = FakeClock()
 
@@ -101,8 +114,8 @@ def test_status_and_logout() -> None:
         expires_at=SESSION.expires_at,
         has_refresh_token=True,
     )
-    assert logout(store)
+    assert await logout(store.clear_locked)
     assert status(store, clock) == AuthStatus(logged_in=False)
-    assert not logout(store)
+    assert not await logout(store.clear_locked)
     store.session = TidalSession("a", None, NOW, "1", "DE")
     assert status(store, clock).expired

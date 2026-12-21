@@ -63,13 +63,13 @@ async def _finish_file_task[T](task: asyncio.Task[T]) -> T:
     return task.result()
 
 
-async def run_file_mutation[**P](
-    operation: Callable[P, None], *args: P.args, **kwargs: P.kwargs
-) -> None:
+async def run_file_mutation[T, **P](
+    operation: Callable[P, T], *args: P.args, **kwargs: P.kwargs
+) -> T:
     """Finish work in the thread before cancellation can release a caller's lock."""
     task = asyncio.create_task(asyncio.to_thread(operation, *args, **kwargs))
     try:
-        await asyncio.shield(task)
+        return await asyncio.shield(task)
     except asyncio.CancelledError:
         await _finish_file_task(task)
         raise

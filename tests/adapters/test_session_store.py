@@ -52,9 +52,9 @@ def test_missing_and_clear(tmp_path: Path) -> None:
     store = JsonSessionStore(tmp_path / "session.json")
 
     assert store.load() is None
-    store.clear()
+    assert store.clear() is False
     store.save(SESSION)
-    store.clear()
+    assert store.clear() is True
     assert store.load() is None
 
 

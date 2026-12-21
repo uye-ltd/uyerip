@@ -31,7 +31,7 @@ async def start_login(auth: AuthGateway) -> DeviceLogin:
 async def wait_for_login(
     auth: AuthGateway,
     login: DeviceLogin,
-    store: SessionStore,
+    save: Callable[[TidalSession], Awaitable[None]],
     clock: Clock,
     cancel: CancelToken,
 ) -> TidalSession:
@@ -42,7 +42,7 @@ async def wait_for_login(
     while True:
         session = await until_cancelled(auth.poll_device_login(login), cancel)
         if session is not None:
-            store.save(session)
+            await save(session)
             return session
         if clock.now() >= login.expires_at:
             raise AuthRequiredError("The login code expired; run the login again")
@@ -50,13 +50,13 @@ async def wait_for_login(
 
 
 async def import_desktop(
-    load: Callable[[], TidalSession],
+    load: Callable[[], Awaitable[TidalSession]],
     complete: SessionCompleter,
-    store: SessionStore,
+    save: Callable[[TidalSession], Awaitable[None]],
 ) -> TidalSession:
     """Import a session from the Tidal Desktop app, complete it, and store it."""
-    session = await complete(load())
-    store.save(session)
+    session = await complete(await load())
+    await save(session)
     return session
 
 
@@ -75,8 +75,6 @@ def status(store: SessionStore, clock: Clock) -> AuthStatus:
     )
 
 
-def logout(store: SessionStore) -> bool:
+async def logout(clear: Callable[[], Awaitable[bool]]) -> bool:
     """Remove the stored session; returns whether there was one."""
-    existed = store.load() is not None
-    store.clear()
-    return existed
+    return await clear()

@@ -32,8 +32,10 @@ class MemoryStore:
         self.session = session
         self.saved.append(session)
 
-    def clear(self) -> None:
+    def clear(self) -> bool:
+        existed = self.session is not None
         self.session = None
+        return existed
 
 
 class CountingAuth:
