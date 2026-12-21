@@ -1,0 +1,14 @@
+{
+  "props": {
+    "pageProps": {
+      "status": 404,
+      "title": "Page not found",
+      "description": "Not found."
+    },
+    "__N_SSP": true
+  },
+  "page": "/playlist/[id]",
+  "query": {
+    "id": "P000000000000000000001"
+  }
+}

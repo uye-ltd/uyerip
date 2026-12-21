@@ -21,7 +21,9 @@ from uyerip.services.models import (
     SearchHit,
     SpotifyAlbum,
     SpotifyArtist,
+    SpotifyLogin,
     SpotifyPlaylist,
+    SpotifySession,
     SpotifyTrack,
     StreamInfo,
     TidalSession,
@@ -163,13 +165,13 @@ class Transcoder(Protocol):
         """
 
 
-class SessionStore(Protocol):
-    """Persist the Tidal session; blocking."""
+class SessionStore[S](Protocol):
+    """Persist the session of one service; blocking."""
 
-    def load(self) -> TidalSession | None:
+    def load(self) -> S | None:
         """Return the stored session, or None."""
 
-    def save(self, session: TidalSession) -> None:
+    def save(self, session: S) -> None:
         """Store the session atomically."""
 
     def clear(self) -> bool:
@@ -187,6 +189,37 @@ class AuthGateway(Protocol):
 
     async def refresh(self, session: TidalSession) -> TidalSession:
         """Return a session with a new access token; raises `AuthRequiredError` when refused."""
+
+
+class SpotifyAuthGateway(Protocol):
+    """Spotify authorization code flow with PKCE and token refresh."""
+
+    def start_login(self, redirect_uri: str) -> SpotifyLogin:
+        """Prepare a login that returns to `redirect_uri`."""
+
+    async def finish_login(self, login: SpotifyLogin, code: str) -> SpotifySession:
+        """Exchange the authorization code for a session."""
+
+    async def refresh(self, session: SpotifySession) -> SpotifySession:
+        """Return a session with a new access token.
+
+        Raises `SpotifyAuthRequiredError` when the user must log in again.
+        """
+
+
+class LoginListener(Protocol):
+    """Receive the redirect that ends a browser login."""
+
+    @property
+    def redirect_uri(self) -> str:
+        """URI that the browser is sent back to."""
+
+    def listen(self, state: str) -> AbstractAsyncContextManager[Callable[[], Awaitable[str]]]:
+        """Listen until the context exits; the yielded function waits for the authorization code.
+
+        Redirects without `state` are ignored. Raises `SpotifyAuthRequiredError` when the user
+        declines or does not answer in time, and `ServiceError` when listening is not possible.
+        """
 
 
 class Clock(Protocol):

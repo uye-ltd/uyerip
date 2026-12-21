@@ -22,7 +22,7 @@ class TidalSessionManager:
 
     def __init__(
         self,
-        store: SessionStore,
+        store: SessionStore[TidalSession],
         auth: AuthGateway,
         lock: Callable[[], AbstractAsyncContextManager[None]],
         *,

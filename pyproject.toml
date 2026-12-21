@@ -311,7 +311,7 @@ type = "layers"
 containers = ["uyerip.adapters"]
 layers = [
     "fetch | artwork | tagging | ffmpeg | library_store",
-    "tidal | session_store",
+    "tidal | spotify | session_store",
     "http",
     "transfer | files",
 ]
@@ -322,6 +322,13 @@ name = "Tidal adapter modules layers"
 type = "layers"
 containers = ["uyerip.adapters.tidal"]
 layers = ["auth | catalog | session | streams", "http", "crypto | desktop | limiter | schemas"]
+exhaustive = true
+
+[[tool.importlinter.contracts]]
+name = "Spotify adapter modules layers"
+type = "layers"
+containers = ["uyerip.adapters.spotify"]
+layers = ["catalog", "auth | embed | login | session", "http", "schemas"]
 exhaustive = true
 
 [[tool.importlinter.contracts]]
@@ -406,14 +413,14 @@ forbidden_modules = ["uyerip.services._serial"]
 allow_indirect_imports = true
 
 [[tool.importlinter.contracts]]
-name = "Generic adapters do not depend on Tidal"
+name = "Generic adapters do not depend on Tidal or Spotify"
 type = "forbidden"
 source_modules = [
     "uyerip.adapters.transfer", "uyerip.adapters.files", "uyerip.adapters.ffmpeg",
     "uyerip.adapters.tagging", "uyerip.adapters.library_store", "uyerip.adapters.session_store",
     "uyerip.adapters.http",
 ]
-forbidden_modules = ["uyerip.adapters.tidal"]
+forbidden_modules = ["uyerip.adapters.tidal", "uyerip.adapters.spotify"]
 
 # POETHEPOET -------------------------------------------------------------------
 [tool.poe.tasks]

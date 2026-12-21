@@ -5,8 +5,15 @@ from datetime import datetime
 
 from uyerip.services.concurrency import until_cancelled
 from uyerip.services.errors import AuthRequiredError
-from uyerip.services.models import DeviceLogin, TidalSession
-from uyerip.services.ports import AuthGateway, CancelToken, Clock, SessionStore
+from uyerip.services.models import DeviceLogin, SpotifySession, TidalSession
+from uyerip.services.ports import (
+    AuthGateway,
+    CancelToken,
+    Clock,
+    LoginListener,
+    SessionStore,
+    SpotifyAuthGateway,
+)
 
 type SessionCompleter = Callable[[TidalSession], Awaitable[TidalSession]]
 
@@ -20,6 +27,16 @@ class AuthStatus:
     country_code: str | None = None
     expires_at: datetime | None = None
     has_refresh_token: bool = False
+    expired: bool = False
+
+
+@dataclass(frozen=True, slots=True)
+class SpotifyAuthStatus:
+    """Stored Spotify session summary without secrets."""
+
+    logged_in: bool
+    authorized_at: datetime | None = None
+    login_expires_at: datetime | None = None
     expired: bool = False
 
 
@@ -60,7 +77,7 @@ async def import_desktop(
     return session
 
 
-def status(store: SessionStore, clock: Clock) -> AuthStatus:
+def status(store: SessionStore[TidalSession], clock: Clock) -> AuthStatus:
     """Describe the stored session."""
     session = store.load()
     if session is None:
@@ -78,3 +95,39 @@ def status(store: SessionStore, clock: Clock) -> AuthStatus:
 async def logout(clear: Callable[[], Awaitable[bool]]) -> bool:
     """Remove the stored session; returns whether there was one."""
     return await clear()
+
+
+async def spotify_login(
+    auth: SpotifyAuthGateway,
+    listener: LoginListener,
+    show: Callable[[str], None],
+    save: Callable[[SpotifySession], Awaitable[None]],
+    cancel: CancelToken,
+) -> SpotifySession:
+    """Log in to Spotify in the browser and store the session.
+
+    `show` receives the authorization URL once the listener is ready. Raises
+    `SpotifyAuthRequiredError` when the login is declined or not approved in time, and
+    `RunCancelledError` when cancelled.
+    """
+    login = auth.start_login(listener.redirect_uri)
+    async with listener.listen(login.state) as wait_for_code:
+        show(login.authorization_url)
+        code = await until_cancelled(wait_for_code(), cancel)
+
+    session = await until_cancelled(auth.finish_login(login, code), cancel)
+    await save(session)
+    return session
+
+
+def spotify_status(store: SessionStore[SpotifySession], clock: Clock) -> SpotifyAuthStatus:
+    """Describe the stored Spotify session."""
+    session = store.load()
+    if session is None:
+        return SpotifyAuthStatus(logged_in=False)
+    return SpotifyAuthStatus(
+        logged_in=True,
+        authorized_at=session.authorized_at,
+        login_expires_at=session.login_expires_at,
+        expired=session.login_expires_at <= clock.now(),
+    )

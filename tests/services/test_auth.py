@@ -1,4 +1,7 @@
 import asyncio
+from collections.abc import AsyncIterator, Awaitable, Callable
+from contextlib import asynccontextmanager
+from dataclasses import replace
 from datetime import timedelta
 
 import pytest
@@ -6,14 +9,17 @@ import pytest
 from tests.services.fakes import NOW, EventToken, FakeClock
 from uyerip.services.auth import (
     AuthStatus,
+    SpotifyAuthStatus,
     import_desktop,
     logout,
+    spotify_login,
+    spotify_status,
     start_login,
     status,
     wait_for_login,
 )
-from uyerip.services.errors import AuthRequiredError, RunCancelledError
-from uyerip.services.models import DeviceLogin, TidalSession
+from uyerip.services.errors import AuthRequiredError, RunCancelledError, SpotifyAuthRequiredError
+from uyerip.services.models import DeviceLogin, SpotifyLogin, SpotifySession, TidalSession
 
 SESSION = TidalSession("access", "refresh", NOW + timedelta(hours=1), "42", "US")
 LOGIN = DeviceLogin(
@@ -119,3 +125,104 @@ async def test_status_and_logout() -> None:
     assert not await logout(store.clear_locked)
     store.session = TidalSession("a", None, NOW, "1", "DE")
     assert status(store, clock).expired
+
+
+SPOTIFY_SESSION = SpotifySession("access", "refresh", NOW + timedelta(hours=1), NOW, "client")
+
+
+class SpotifyBrowser:
+    """Spotify login whose listener receives `code`, an error, or nothing."""
+
+    redirect_uri = "http://127.0.0.1:8888/callback"
+
+    def __init__(self, code: str | Exception | None) -> None:
+        self.code = code
+        self.events: list[str] = []
+
+    def start_login(self, redirect_uri: str) -> SpotifyLogin:
+        return SpotifyLogin("https://accounts.spotify.com/x", redirect_uri, "state", "verifier")
+
+    async def finish_login(self, login: SpotifyLogin, code: str) -> SpotifySession:
+        self.events.append(f"finish {login.code_verifier} {code}")
+        return SPOTIFY_SESSION
+
+    async def refresh(self, session: SpotifySession) -> SpotifySession:
+        return session
+
+    @asynccontextmanager
+    async def listen(self, state: str) -> AsyncIterator[Callable[[], Awaitable[str]]]:
+        self.events.append(f"listen {state}")
+        try:
+            yield self.wait
+        finally:
+            self.events.append("close")
+
+    async def wait(self) -> str:
+        if isinstance(self.code, Exception):
+            raise self.code
+        if self.code is None:
+            await asyncio.Event().wait()
+        return self.code or ""
+
+    def show(self, url: str) -> None:
+        self.events.append(f"show {url}")
+
+    async def save(self, session: SpotifySession) -> None:
+        self.events.append("save")
+
+
+async def test_spotify_login() -> None:
+    browser = SpotifyBrowser("code")
+
+    session = await spotify_login(browser, browser, browser.show, browser.save, EventToken())
+
+    assert session == SPOTIFY_SESSION
+    assert browser.events == [
+        "listen state",
+        "show https://accounts.spotify.com/x",
+        "close",
+        "finish verifier code",
+        "save",
+    ]
+
+
+async def test_spotify_login_declined() -> None:
+    browser = SpotifyBrowser(SpotifyAuthRequiredError("declined"))
+
+    with pytest.raises(SpotifyAuthRequiredError, match="declined"):
+        await spotify_login(browser, browser, browser.show, browser.save, EventToken())
+    assert browser.events[-1] == "close"
+
+
+async def test_spotify_login_cancelled() -> None:
+    browser = SpotifyBrowser(None)
+    token = EventToken()
+    asyncio.get_running_loop().call_later(0.01, token.cancel)
+
+    with pytest.raises(RunCancelledError):
+        await spotify_login(browser, browser, browser.show, browser.save, token)
+    assert browser.events[-1] == "close"
+
+
+class SpotifyStore:
+    def __init__(self, session: SpotifySession | None) -> None:
+        self.session = session
+
+    def load(self) -> SpotifySession | None:
+        return self.session
+
+    def save(self, session: SpotifySession) -> None:
+        self.session = session
+
+    def clear(self) -> bool:
+        raise NotImplementedError
+
+
+def test_spotify_status() -> None:
+    old = replace(SPOTIFY_SESSION, authorized_at=NOW - timedelta(days=181))
+
+    assert spotify_status(SpotifyStore(None), FakeClock()) == SpotifyAuthStatus(logged_in=False)
+    assert spotify_status(SpotifyStore(SPOTIFY_SESSION), FakeClock()) == SpotifyAuthStatus(
+        logged_in=True, authorized_at=NOW, login_expires_at=NOW + timedelta(days=180)
+    )
+    assert spotify_status(SpotifyStore(old), FakeClock()).expired

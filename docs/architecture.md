@@ -16,7 +16,7 @@ Commands are thin: they read input, call a use case through the runtime, and ren
 
 - Layers, from top to bottom: entry point, CLI, runtime, adapters, utilities and services (independent of each other), configuration. A layer may import layers below it. The CLI accesses adapters through the runtime.
 - Services import no other layer and none of Typer, Click, Rich, structlog, Pydantic, Pydantic Settings, platformdirs, httpx, mutagen, Pillow, or cryptography. They also cannot import `os`, `fcntl`, `ctypes`, `tempfile`, `shutil`, `subprocess`, `socket`, or `sqlite3`. Use `LibraryStore` for library I/O.
-- Runtime imports none of Typer, Click, Rich, or `uyerip.cli`. Adapters also do not import `uyerip.runtime`. Generic adapters (HTTP, transfer, files, ffmpeg, tagging, library store, and session store) do not depend on the Tidal adapter.
+- Runtime imports none of Typer, Click, Rich, or `uyerip.cli`. Adapters also do not import `uyerip.runtime`. Generic adapters (HTTP, transfer, files, ffmpeg, tagging, library store, and session store) do not depend on the Tidal or Spotify adapter, and these two are independent of each other.
 - A future interface package (for example `workers`) sits beside `cli`, imports the runtime, and never imports `cli`.
 - A module or package whose name starts with `_` is imported only by modules in the same package and its subpackages.
 - Only `load_settings()`, called from `main` and the root callback, reads the environment and `.env`. Other code receives settings as arguments, such as `setup_logging(settings.log)`.

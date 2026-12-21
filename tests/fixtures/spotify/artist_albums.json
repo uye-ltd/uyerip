@@ -1,0 +1,68 @@
+{
+  "href": "https://api.spotify.com/v1/artists/A000000000000000000001/albums?offset=0&limit=2",
+  "items": [
+    {
+      "album_type": "album",
+      "artists": [
+        {
+          "external_urls": {
+            "spotify": "https://open.spotify.com/artist/A000000000000000000001"
+          },
+          "href": "https://api.spotify.com/v1/artists/A000000000000000000001",
+          "id": "A000000000000000000001",
+          "name": "First Artist",
+          "type": "artist",
+          "uri": "spotify:artist:A000000000000000000001"
+        }
+      ],
+      "available_markets": [
+        "GB",
+        "US"
+      ],
+      "href": "https://api.spotify.com/v1/albums/B000000000000000000001",
+      "id": "B000000000000000000001",
+      "images": [],
+      "name": "Fake Album",
+      "release_date": "2020-01-31",
+      "release_date_precision": "day",
+      "total_tracks": 12,
+      "type": "album",
+      "uri": "spotify:album:B000000000000000000001",
+      "album_group": "album"
+    },
+    {
+      "album_type": "album",
+      "artists": [
+        {
+          "external_urls": {
+            "spotify": "https://open.spotify.com/artist/A000000000000000000001"
+          },
+          "href": "https://api.spotify.com/v1/artists/A000000000000000000001",
+          "id": "A000000000000000000001",
+          "name": "First Artist",
+          "type": "artist",
+          "uri": "spotify:artist:A000000000000000000001"
+        }
+      ],
+      "available_markets": [
+        "GB",
+        "US"
+      ],
+      "href": "https://api.spotify.com/v1/albums/B000000000000000000002",
+      "id": "B000000000000000000002",
+      "images": [],
+      "name": "Second Album",
+      "release_date": "2020-01-31",
+      "release_date_precision": "day",
+      "total_tracks": 10,
+      "type": "album",
+      "uri": "spotify:album:B000000000000000000002",
+      "album_group": "album"
+    }
+  ],
+  "limit": 2,
+  "next": "https://api.spotify.com/v1/artists/A000000000000000000001/albums?offset=2&limit=2&include_groups=album,single",
+  "offset": 0,
+  "previous": null,
+  "total": 3
+}

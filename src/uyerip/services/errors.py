@@ -1,6 +1,7 @@
 from typing import ClassVar, Final
 
 LOGIN_HINT: Final = "run 'uyerip auth login' or 'uyerip auth import-desktop'"
+SPOTIFY_LOGIN_HINT: Final = "run 'uyerip spotify login'"
 SPOTIFY_SETUP_HINT: Final = "set UYERIP_SPOTIFY__CLIENT_ID and UYERIP_SPOTIFY__CLIENT_SECRET"
 
 

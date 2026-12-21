@@ -12,7 +12,7 @@ from uyerip.adapters.artwork import TidalArtwork, save_cover
 from uyerip.adapters.fetch import HttpAudioFetcher
 from uyerip.adapters.ffmpeg import FfmpegTranscoder
 from uyerip.adapters.library_store import FileLibraryStore
-from uyerip.adapters.session_store import JsonSessionStore
+from uyerip.adapters.session_store import TIDAL_SESSIONS, JsonSessionStore
 from uyerip.adapters.tagging import MutagenTagger, read_identity
 from uyerip.adapters.tidal.auth import TidalAuth
 from uyerip.adapters.tidal.catalog import TidalCatalog
@@ -67,7 +67,7 @@ class Runtime:
     ) -> None:
         self.settings = settings
         self.clock: Clock = clock or SystemClock()
-        self.store = JsonSessionStore(settings.tidal.resolved_session_file)
+        self.store = JsonSessionStore(settings.tidal.resolved_session_file, TIDAL_SESSIONS)
         self._client = client
         self._tidal: _Tidal | None = None
         self._stack = AsyncExitStack()

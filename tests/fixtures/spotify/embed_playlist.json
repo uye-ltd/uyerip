@@ -1,0 +1,64 @@
+{
+  "props": {
+    "pageProps": {
+      "state": {
+        "data": {
+          "entity": {
+            "type": "playlist",
+            "name": "Fake Playlist",
+            "uri": "spotify:playlist:P000000000000000000001",
+            "id": "P000000000000000000001",
+            "title": "Fake Playlist",
+            "subtitle": "Fake User",
+            "trackList": [
+              {
+                "uri": "spotify:track:T000000000000000000001",
+                "uid": "0",
+                "title": "Fake Song",
+                "subtitle": "Comma, The Artist, Second Artist",
+                "isExplicit": false,
+                "duration": 200000,
+                "isPlayable": true,
+                "playabilityReason": "PLAYABLE",
+                "entityType": "track"
+              },
+              {
+                "uri": "spotify:episode:E000000000000000000001",
+                "uid": "0",
+                "title": "Talk",
+                "subtitle": "Show",
+                "isExplicit": false,
+                "duration": 200000,
+                "isPlayable": true,
+                "playabilityReason": "PLAYABLE",
+                "entityType": "episode"
+              },
+              {
+                "uri": "spotify:local:Garage+Band:Tape:Demo:180",
+                "uid": "0",
+                "title": "Demo",
+                "subtitle": "Garage Band",
+                "isExplicit": false,
+                "duration": 200000,
+                "isPlayable": true,
+                "playabilityReason": "PLAYABLE",
+                "entityType": "track"
+              }
+            ]
+          }
+        },
+        "settings": {
+          "session": {
+            "accessToken": "fake-anonymous-token",
+            "isAnonymous": true
+          }
+        }
+      }
+    },
+    "__N_SSP": true
+  },
+  "page": "/playlist/[id]",
+  "query": {
+    "id": "P000000000000000000001"
+  }
+}

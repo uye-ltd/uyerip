@@ -3,26 +3,47 @@ import contextlib
 import json
 import os
 import tempfile
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Callable, Mapping
 from contextlib import asynccontextmanager
+from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 from typing import Final
 
 from uyerip.adapters.files import file_lock, run_file_mutation
-from uyerip.services.errors import LOGIN_HINT, AuthRequiredError
-from uyerip.services.models import TidalSession
+from uyerip.services.errors import (
+    LOGIN_HINT,
+    SPOTIFY_LOGIN_HINT,
+    AuthRequiredError,
+    ServiceError,
+    SpotifyAuthRequiredError,
+)
+from uyerip.services.models import SpotifySession, TidalSession
 
 SCHEMA_VERSION: Final = 1
 FILE_MODE: Final = 0o600
 DIR_MODE: Final = 0o700
 
 
-class JsonSessionStore:
+@dataclass(frozen=True, slots=True)
+class SessionFormat[S]:
+    """JSON fields of one session type and the error for a corrupt file.
+
+    `decode` raises `ValueError`, `KeyError`, or `TypeError` for invalid data.
+    """
+
+    encode: Callable[[S], Mapping[str, object]]
+    decode: Callable[[Mapping[str, object]], S]
+    error: type[ServiceError]
+    login_hint: str
+
+
+class JsonSessionStore[S]:
     """`SessionStore` in a JSON file with mode 0600, replaced atomically."""
 
-    def __init__(self, path: Path) -> None:
+    def __init__(self, path: Path, session_format: SessionFormat[S]) -> None:
         self.path = path
+        self._format = session_format
 
     @asynccontextmanager
     async def lock(self) -> AsyncIterator[None]:
@@ -31,21 +52,28 @@ class JsonSessionStore:
         async with file_lock(self.path.with_name(f"{self.path.name}.lock")):
             yield
 
-    def load(self) -> TidalSession | None:
+    def load(self) -> S | None:
         """Return the stored session, or None when there is no file."""
         try:
             text = self.path.read_text(encoding="utf-8")
         except FileNotFoundError:
             return None
         try:
-            return _from_dict(json.loads(text))
+            data = json.loads(text)
+            if data["schema_version"] != SCHEMA_VERSION:
+                raise ValueError("unsupported session schema version")
+            return self._format.decode(data)
         except (ValueError, KeyError, TypeError) as error:
-            raise AuthRequiredError(f"Session file {self.path} is corrupt; {LOGIN_HINT}") from error
+            raise self._format.error(
+                f"Session file {self.path} is corrupt; {self._format.login_hint}"
+            ) from error
 
-    def save(self, session: TidalSession) -> None:
+    def save(self, session: S) -> None:
         """Write the session to a temporary file and replace the old one."""
         self.path.parent.mkdir(parents=True, exist_ok=True, mode=DIR_MODE)
-        data = json.dumps(_to_dict(session), indent=2)
+        data = json.dumps(
+            {"schema_version": SCHEMA_VERSION, **self._format.encode(session)}, indent=2
+        )
         fd, temp_name = tempfile.mkstemp(prefix=f".{self.path.name}.", dir=self.path.parent)
         try:
             with os.fdopen(fd, "w", encoding="utf-8") as file:
@@ -67,7 +95,7 @@ class JsonSessionStore:
             return False
         return True
 
-    async def save_locked(self, session: TidalSession) -> None:
+    async def save_locked(self, session: S) -> None:
         """Store the session under the inter-process lock."""
         async with self.lock():
             await run_file_mutation(self.save, session)
@@ -78,9 +106,8 @@ class JsonSessionStore:
             return await run_file_mutation(self.clear)
 
 
-def _to_dict(session: TidalSession) -> dict[str, object]:
+def _encode_tidal(session: TidalSession) -> dict[str, object]:
     return {
-        "schema_version": SCHEMA_VERSION,
         "access_token": session.access_token,
         "refresh_token": session.refresh_token,
         "expires_at": session.expires_at.isoformat(),
@@ -90,25 +117,56 @@ def _to_dict(session: TidalSession) -> dict[str, object]:
     }
 
 
-def _from_dict(data: dict[str, object]) -> TidalSession:
-    if data["schema_version"] != SCHEMA_VERSION:
-        raise ValueError("unsupported session schema version")
-    expires_at = datetime.fromisoformat(_text(data["expires_at"]))
-    if expires_at.tzinfo is None:
-        raise ValueError("expires_at has no time zone")
+def _decode_tidal(data: Mapping[str, object]) -> TidalSession:
     refresh_token = data.get("refresh_token")
     client_id = data.get("client_id")
     return TidalSession(
         access_token=_text(data["access_token"]),
         refresh_token=None if refresh_token is None else _text(refresh_token),
-        expires_at=expires_at,
+        expires_at=_moment(data["expires_at"]),
         user_id=_text(data["user_id"]),
         country_code=_text(data["country_code"]),
         client_id=None if client_id is None else _text(client_id),
     )
 
 
+def _encode_spotify(session: SpotifySession) -> dict[str, object]:
+    return {
+        "access_token": session.access_token,
+        "refresh_token": session.refresh_token,
+        "expires_at": session.expires_at.isoformat(),
+        "authorized_at": session.authorized_at.isoformat(),
+        "client_id": session.client_id,
+    }
+
+
+def _decode_spotify(data: Mapping[str, object]) -> SpotifySession:
+    return SpotifySession(
+        access_token=_text(data["access_token"]),
+        refresh_token=_text(data["refresh_token"]),
+        expires_at=_moment(data["expires_at"]),
+        authorized_at=_moment(data["authorized_at"]),
+        client_id=_text(data["client_id"]),
+    )
+
+
+def _moment(value: object) -> datetime:
+    moment = datetime.fromisoformat(_text(value))
+    if moment.tzinfo is None:
+        raise ValueError("a time has no time zone")
+    return moment
+
+
 def _text(value: object) -> str:
     if not isinstance(value, str):
         raise TypeError("expected a string")
     return value
+
+
+TIDAL_SESSIONS: Final = SessionFormat(_encode_tidal, _decode_tidal, AuthRequiredError, LOGIN_HINT)
+SPOTIFY_SESSIONS: Final = SessionFormat(
+    _encode_spotify,
+    _decode_spotify,
+    SpotifyAuthRequiredError,
+    SPOTIFY_LOGIN_HINT,
+)

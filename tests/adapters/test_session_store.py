@@ -9,9 +9,9 @@ from pathlib import Path
 
 import pytest
 
-from uyerip.adapters.session_store import JsonSessionStore
-from uyerip.services.errors import AuthRequiredError
-from uyerip.services.models import TidalSession
+from uyerip.adapters.session_store import SPOTIFY_SESSIONS, TIDAL_SESSIONS, JsonSessionStore
+from uyerip.services.errors import AuthRequiredError, SpotifyAuthRequiredError
+from uyerip.services.models import SpotifySession, TidalSession
 
 SESSION = TidalSession(
     access_token="fake-access",
@@ -24,7 +24,7 @@ SESSION = TidalSession(
 
 
 def test_round_trip_with_private_permissions(tmp_path: Path) -> None:
-    store = JsonSessionStore(tmp_path / "nested" / "session.json")
+    store = JsonSessionStore(tmp_path / "nested" / "session.json", TIDAL_SESSIONS)
 
     store.save(SESSION)
 
@@ -34,7 +34,7 @@ def test_round_trip_with_private_permissions(tmp_path: Path) -> None:
 
 
 def test_save_replaces_atomically(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    store = JsonSessionStore(tmp_path / "session.json")
+    store = JsonSessionStore(tmp_path / "session.json", TIDAL_SESSIONS)
     store.save(SESSION)
 
     def fail(src: str, dst: str) -> None:
@@ -49,7 +49,7 @@ def test_save_replaces_atomically(tmp_path: Path, monkeypatch: pytest.MonkeyPatc
 
 
 def test_missing_and_clear(tmp_path: Path) -> None:
-    store = JsonSessionStore(tmp_path / "session.json")
+    store = JsonSessionStore(tmp_path / "session.json", TIDAL_SESSIONS)
 
     assert store.load() is None
     assert store.clear() is False
@@ -59,7 +59,7 @@ def test_missing_and_clear(tmp_path: Path) -> None:
 
 
 def test_optional_fields(tmp_path: Path) -> None:
-    store = JsonSessionStore(tmp_path / "session.json")
+    store = JsonSessionStore(tmp_path / "session.json", TIDAL_SESSIONS)
     session = TidalSession("fake-access", None, SESSION.expires_at, "1001", "US")
 
     store.save(session)
@@ -90,11 +90,11 @@ def test_corrupt_file(tmp_path: Path, content: str) -> None:
     path.write_text(content)
 
     with pytest.raises(AuthRequiredError, match="is corrupt; run 'uyerip auth login'"):
-        JsonSessionStore(path).load()
+        JsonSessionStore(path, TIDAL_SESSIONS).load()
 
 
 async def test_lock_is_exclusive_across_processes(tmp_path: Path) -> None:
-    store = JsonSessionStore(tmp_path / "dir" / "session")
+    store = JsonSessionStore(tmp_path / "dir" / "session", TIDAL_SESSIONS)
     path = store.path.with_suffix(".lock")
     context = multiprocessing.get_context("spawn")
 
@@ -123,7 +123,7 @@ def _try_lock(path: Path) -> None:
 async def test_cancelled_session_lock_wait_does_not_keep_lock(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    store = JsonSessionStore(tmp_path / "session.json")
+    store = JsonSessionStore(tmp_path / "session.json", TIDAL_SESSIONS)
     waiting = asyncio.Event()
     real_flock = fcntl.flock
 
@@ -150,7 +150,7 @@ async def test_cancelled_session_lock_wait_does_not_keep_lock(
 
 
 async def test_session_lock_does_not_follow_symlink(tmp_path: Path) -> None:
-    store = JsonSessionStore(tmp_path / "session")
+    store = JsonSessionStore(tmp_path / "session", TIDAL_SESSIONS)
     original = tmp_path / "original"
     original.touch()
     store.path.with_suffix(".lock").symlink_to(original)
@@ -158,3 +158,47 @@ async def test_session_lock_does_not_follow_symlink(tmp_path: Path) -> None:
     with pytest.raises(OSError, match="symbolic links"):
         async with store.lock():
             pytest.fail("symlink lock acquired")
+
+
+def test_tidal_file_format_is_unchanged(tmp_path: Path) -> None:
+    store = JsonSessionStore(tmp_path / "session.json", TIDAL_SESSIONS)
+
+    store.save(SESSION)
+
+    assert store.path.read_text() == json.dumps(
+        {
+            "schema_version": 1,
+            "access_token": "fake-access",
+            "refresh_token": "fake-refresh",
+            "expires_at": "2026-12-25T00:00:00+00:00",
+            "user_id": "1001",
+            "country_code": "US",
+            "client_id": "client",
+        },
+        indent=2,
+    )
+
+
+def test_spotify_round_trip(tmp_path: Path) -> None:
+    store = JsonSessionStore(tmp_path / "spotify.json", SPOTIFY_SESSIONS)
+    session = SpotifySession(
+        access_token="fake-access",
+        refresh_token="fake-refresh",
+        expires_at=datetime(2026, 12, 25, 1, tzinfo=UTC),
+        authorized_at=datetime(2026, 12, 25, tzinfo=UTC),
+        client_id="client",
+    )
+
+    store.save(session)
+
+    assert store.load() == session
+    assert stat.S_IMODE(store.path.stat().st_mode) == 0o600
+    assert "fake" not in repr(session)
+
+
+def test_corrupt_spotify_file(tmp_path: Path) -> None:
+    path = tmp_path / "spotify.json"
+    path.write_text('{"schema_version": 1}')
+
+    with pytest.raises(SpotifyAuthRequiredError, match="is corrupt; run 'uyerip spotify login'"):
+        JsonSessionStore(path, SPOTIFY_SESSIONS).load()

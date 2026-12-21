@@ -12,6 +12,9 @@ from uyerip.services.errors import InvalidInputError
 TIDAL_BROWSE_URL: Final = "https://tidal.com/browse"
 SPOTIFY_URL: Final = "https://open.spotify.com"
 
+# Spotify asks for a new login six months after the authorization.
+SPOTIFY_LOGIN_LIFETIME: Final = timedelta(days=180)
+
 _NUMERIC_ID: Final = re.compile(r"\d+")
 UUID_PATTERN: Final = re.compile(r"[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}", re.IGNORECASE)
 _MIX_ID: Final = re.compile(r"[0-9a-z]+", re.IGNORECASE)
@@ -682,6 +685,36 @@ class TidalSession:
     def expires_within(self, now: datetime, margin: timedelta) -> bool:
         """Whether the access token expires before `now + margin`."""
         return self.expires_at <= now + margin
+
+
+@dataclass(frozen=True, slots=True)
+class SpotifySession:
+    """OAuth session of a Spotify account; `authorized_at` is when the user approved the login."""
+
+    access_token: str = field(repr=False)
+    refresh_token: str = field(repr=False)
+    expires_at: datetime
+    authorized_at: datetime
+    client_id: str
+
+    @property
+    def login_expires_at(self) -> datetime:
+        """Approximate time after which Spotify requires a new login."""
+        return self.authorized_at + SPOTIFY_LOGIN_LIFETIME
+
+    def expires_within(self, now: datetime, margin: timedelta) -> bool:
+        """Whether the access token expires before `now + margin`."""
+        return self.expires_at <= now + margin
+
+
+@dataclass(frozen=True, slots=True)
+class SpotifyLogin:
+    """Pending Spotify login; the user approves it at `authorization_url`."""
+
+    authorization_url: str = field(repr=False)
+    redirect_uri: str
+    state: str = field(repr=False)
+    code_verifier: str = field(repr=False)
 
 
 @dataclass(frozen=True, slots=True)
