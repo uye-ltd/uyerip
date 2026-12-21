@@ -38,6 +38,8 @@ import-linter checks the layers (exhaustively per package), the third-party pack
 
 The download use case reads embedded ownership tags to identify files it can skip or replace. The runtime exposes those records through `history list` and uses request journals to replay a request through `retry`.
 
+The download pipeline stages audio before updating existing files and recovers interrupted chronological numbering per folder. A storage failure in one output folder leaves other folders eligible to continue. Publishing to a new path uses an atomic operation that preserves any existing destination. On Linux and macOS, the file adapter can use a native rename with the same guarantee when the filesystem does not support hard links.
+
 ## Errors and exit codes
 
 The root app uses `ServiceErrorGroup` (`cli/errors.py`). It catches `ServiceError` raised by any command, writes the message to stderr, and exits with the error's `exit_code`. With `--output-format json` the message is a JSON object, so stdout stays empty:
@@ -55,7 +57,7 @@ The root app uses `ServiceErrorGroup` (`cli/errors.py`). It catches `ServiceErro
 | `TidalApiError` | 5 |
 | `ToolMissingError` (ffmpeg) | 6 |
 | `MediaError` (tagging or conversion failed) | 7 |
-| `StorageError` (download journal or library storage) | 8 |
+| `StorageError` (library storage) and its subclass `JournalError` (request journal) | 8 |
 | `PlaybackDeniedError` (client not allowed to play streams) | 9 |
 | `RunCancelledError` (cancelled by the user) | 130 |
 
@@ -88,5 +90,5 @@ A queue worker (for example RabbitMQ) is a new package beside `cli` that imports
 
 - `JobSource`: an async iterator of `JobHandle`s. A handle exposes `request` (a `DownloadRequest`; build it in the adapter with `Runtime.request_from_dict(message_body)`, which raises `InvalidInputError` for a bad payload), `ack()`, and `nack(requeue=...)`.
 - `ReportSink`: `publish(report)` sends the `RunReport` (`report.to_dict()`) to a reply queue.
-- `services.worker.serve(jobs, execute, reports, cancel, clock)` loops over the source: `execute` is `lambda request: runtime.execute(request, sink, cancel)`. It acks completed runs (even with failed tracks) and unreadable requests, requeues transient errors and cancelled runs, and rejects unexpected errors without requeue.
+- `services.worker.serve(jobs, execute, reports, cancel, clock)` loops over the source using `lambda request: runtime.execute(request, sink, cancel)` as `execute`. It acks completed runs (even with failed tracks) and unreadable requests, requeues transient errors, journal failures (`JournalError`), and cancelled runs, and rejects unexpected errors without requeue.
 - The worker owns the `Runtime` (`async with build_runtime(load_settings())`), a `CancelToken` set on SIGTERM, and a `ProgressSink` (a no-op or a logging sink).

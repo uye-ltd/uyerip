@@ -127,13 +127,13 @@ References are Tidal URLs (`tidal.com/browse/...`, `listen.tidal.com/...`, a tra
 | `--mp3 [c:BITRATE\|v:QUALITY]` | Save MP3, at 320 kbps CBR by default. Add `--flac` to keep both audio files |
 | `--dry-run` | Show the planned paths without downloading |
 
-Defaults come from the settings (see [Configuration](#configuration)); options override them for one run. The run ends with a summary table, or with the report as JSON for `-f json`.
+Defaults come from the settings (see [Configuration](#configuration)). Options override them for one run. The final table or JSON report (`-f json`) lists each reported output path and any warnings or failure reasons.
 
 Press Ctrl-C once to stop gracefully: running tracks are cancelled, temporary files removed, and the partial report printed (exit code 130). A second Ctrl-C cancels at once.
 
 #### Download layout
 
-Albums and EPs go under `Album Artist/Year - Album/01. Title.ext`. Albums without a year use the album title alone. Multi-disc albums get `Disc N` folders by default. Single releases in the library use `Album Artist/Singles/01. Title.ext`. New entries take the next number in the folder. Set `layout.singles_numbering = "chronological"` to reorder owned files by release date.
+Albums and EPs go under `Album Artist/Year - Album/01. Title.ext`. Albums without a year use the album title alone. Multi-disc albums get `Disc N` folders by default. Single releases in the library use `Album Artist/Singles/01. Title.ext`. New entries take the next number in the folder. Set `layout.singles_numbering = "chronological"` to reorder owned files by release date. A later run recovers an interrupted reorder for that folder.
 
 Direct track references and `favorites:tracks` use `Artist - Title.ext` in the download root.
 
@@ -145,6 +145,10 @@ Direct track references and `favorites:tracks` use `Artist - Title.ext` in the d
 The default saves audio in the delivered stream format, with fallback from FLAC to M4A when lossless is unavailable. `--flac` requires a FLAC stream. `--mp3` writes MP3 only, and `--flac --mp3` saves both. `--mp3 c:256` sets a constant bitrate of 256 kbps. `--mp3 v:2` uses LAME variable bitrate at quality level 2 (0 is highest, 9 is lowest). Both forms also accept an equals sign, as in `--mp3=c:256`.
 
 ffmpeg is required for every real download. Dry runs can plan paths without it. Lyrics are embedded in audio tags when available and enabled.
+
+With `artwork.embed` enabled, cover art is embedded in the audio, including under custom layouts. With `artwork.save` enabled, a separate JPEG (`cover.jpg` by default) is saved only in the built-in release folder. Existing cover files are preserved even with `--force`.
+
+A matching, verified original can supply a missing MP3 locally. A direct track that Tidal no longer lists can still be confirmed on disk when its ownership and requested placement can be verified, including under a custom layout.
 
 ### search
 
@@ -177,7 +181,7 @@ uyerip retry REQUEST_ID --dry-run
 
 `history list` scans the download root for audio files with embedded uyerip ownership tags and shows them newest first. It defaults to `downloads.folder`. The library reflects files currently on disk.
 
-Use the request ID from the download report to replay the original references and options. A retry gets a new ID and normally skips matching files already on disk. Use `-o` to change the destination, `--force` to refresh matching files, or `--dry-run` to plan paths. Request journals are kept under the log directory for 30 days by default. Set `log.download_retention_days` to change that duration and use `uyerip config path` to locate the journals.
+Use the request ID from the download report to replay the original references and options. A retry gets a new ID and normally skips matching files already on disk. Use `-o` to change the destination, `--force` to refresh matching files, or `--dry-run` to plan paths. A forced refresh prepares the replacement before changing existing audio. Request journals are kept under the log directory for 30 days by default. Set `log.download_retention_days` to change that duration and use `uyerip config path` to locate the journals.
 
 ### config
 
