@@ -54,7 +54,7 @@ Copy this file to `docs/plans/review-fixes-2.md` and work from it there.
 | 3 | `downloads.verify_existing` setting: P1 | sonnet | done |
 | 4 | Internal names in the adapter, batched history reads: A1, P2 | sonnet | done |
 | 5 | Incremental playlist resolution: P3 | opus | done |
-| 6 | `SinglesNumbering`, number-prefix helper, ffmpeg in CI: A2, A3, T1 | haiku | pending |
+| 6 | `SinglesNumbering`, number-prefix helper, ffmpeg in CI: A2, A3, T1 | haiku | done |
 
 ### Stage 1 — session and auth
 
@@ -203,3 +203,10 @@ Copy this file to `docs/plans/review-fixes-2.md` and work from it there.
 - Before implementation, the gated 120-track run emitted no `TrackStarted` while the second batch's album was blocked, and the album-error regression saw one 120-track event. The compatibility checks captured all successful paths, position gaps after failures, and tags with renumbering enabled and disabled. All 105 focused tests passed after implementation, including cross-batch and repeated-reference deduplication.
 - `uv run poe check` passed all 829 tests with 97.91% coverage. `uv run --group docs properdocs build --strict` passed.
 - A live CLI dry run of the public TIDAL Top 100 Polska playlist exited 0 with 100 tracks planned and no downloads or failures. The initial PTY did not draw Rich progress, so a second run forced terminal rendering and traced events. It displayed progress at the first 50-track event while album and credit requests were still completing. Both runs used isolated output and log directories.
+
+### 2026-12-21 — Stage 6
+
+- `SinglesNumbering` represents the domain policy. Both legacy option strings still deserialize, unknown values raise `InvalidInputError`, and serialized requests contain plain strings. Settings retain their existing literal values and the runtime converts them to the enum. The two legacy string normalization tests failed before implementation.
+- Chronological renames and placement matching share an ASCII digit splitter. Number discovery keeps its existing Unicode-aware pattern, preserving how existing names are handled.
+- The Ubuntu test job installs ffmpeg and requires it at pytest startup. With ffmpeg hidden from `PATH`, the pre-change suite passed 32 tests and skipped nine. The strict run now exits 4 with a missing-ffmpeg message. The exact plan command, `uv run pytest tests/adapters/test_ffmpeg.py -q`, passed all 41 tests with Homebrew ffmpeg 9.0.2, including the nine real cases. No conversion fix was needed.
+- The focused suite passed all 197 tests with the strict guard enabled. `uv run poe check` passed all 832 tests with 97.96% coverage. `uv run --group docs properdocs build --strict` and actionlint 1.7.12 both passed. The Linux-only CI scope follows the plan. Remote branch CI was skipped because this work was kept local and workflow pushes are configured for `main` and `dev`.

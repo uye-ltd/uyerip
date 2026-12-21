@@ -14,7 +14,7 @@ from uyerip.services.jobs import (
     MetadataOptions,
 )
 from uyerip.services.models import PlaylistLayout, Quality
-from uyerip.services.naming import LayoutOptions, LayoutRule, NamingOptions
+from uyerip.services.naming import LayoutOptions, LayoutRule, NamingOptions, SinglesNumbering
 
 MP3_PRESET_BITRATE: Final = 320
 
@@ -56,7 +56,7 @@ def default_options(settings: Settings) -> DownloadOptions:
             not legacy or layout.track is not None or bool(layout.rules),
             layout.track,
             tuple(LayoutRule(rule.track, tuple(rule.when.items())) for rule in layout.rules),
-            layout.singles_numbering,
+            SinglesNumbering(layout.singles_numbering),
         ),
         quality=Quality(settings.tidal.quality),
         force=False,

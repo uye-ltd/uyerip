@@ -19,7 +19,7 @@ from uyerip.services.naming import (
     render,
     select_template,
 )
-from uyerip.services.numbering import FileIdentity
+from uyerip.services.numbering import FileIdentity, strip_number
 from uyerip.services.ports import LibraryStore, Transcoder
 
 
@@ -304,8 +304,8 @@ class LocalLibrary:
         nominal = identity.placement
         current = path.name
         if identity.numbered:
-            nominal = nominal.lstrip("0123456789")
-            current = current.lstrip("0123456789")
+            _, nominal = strip_number(nominal)
+            _, current = strip_number(current)
         base = Path(nominal)
         return _placement_pattern(base.stem, base.suffix).fullmatch(current) is not None
 

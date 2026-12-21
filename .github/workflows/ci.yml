@@ -40,7 +40,12 @@ jobs:
         with:
           enable-cache: true
       - run: uv sync --locked --all-groups
+      - name: Install ffmpeg
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y ffmpeg
       - run: uv run --no-sync poe test
+        env:
+          UYERIP_REQUIRE_FFMPEG: ${{ runner.os == 'Linux' && '1' || '0' }}
 
   # Verify direct-dependency lower bounds with current transitive dependencies.
   lowest:

@@ -39,6 +39,12 @@ def numbered_paths(entries: Iterable[Path]) -> tuple[tuple[int, Path], ...]:
     )
 
 
+def strip_number(name: str) -> tuple[str, str]:
+    """Split the leading ASCII digits from the rest of a name."""
+    rest = name.lstrip("0123456789")
+    return name[: len(name) - len(rest)], rest
+
+
 def renames(entries: Iterable[Path], read: IdentityReader) -> dict[Path, Path]:
     """Compute chronological names using only verified ownership metadata."""
     reserved: set[int] = set()
@@ -72,7 +78,7 @@ def renames(entries: Iterable[Path], read: IdentityReader) -> dict[Path, Path]:
             number += 1
         for previous, path, _ in group:
             if previous != number:
-                prefix = str(number).zfill(len(path.name) - len(path.name.lstrip("0123456789")))
-                target = path.with_name(prefix + path.name.lstrip("0123456789"))
+                previous_prefix, rest = strip_number(path.name)
+                target = path.with_name(str(number).zfill(len(previous_prefix)) + rest)
                 moves[path] = target
     return moves

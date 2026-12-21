@@ -55,6 +55,7 @@ from uyerip.services.models import (
 from uyerip.services.naming import (
     DIRECT_SOURCES,
     NamingOptions,
+    SinglesNumbering,
     TrackPlacement,
     layout_path,
     layout_source,
@@ -682,7 +683,7 @@ class _Run:
 
     def _uses_chronology(self, job: TrackJob, target: Target) -> bool:
         return (
-            self._options.layout.singles_numbering == "chronological"
+            self._options.layout.singles_numbering is SinglesNumbering.CHRONOLOGICAL
             and target.numbered
             and job.album.type is AlbumType.SINGLE
         )
@@ -763,7 +764,7 @@ class _Run:
         return numbering.renames(paths, identities.get)
 
     async def _renumber(self) -> None:
-        if self._options.layout.singles_numbering != "chronological":
+        if self._options.layout.singles_numbering is not SinglesNumbering.CHRONOLOGICAL:
             return
         for directory, ref in sorted(self._numbered.items()):
             if self._options.dry_run:

@@ -1,5 +1,6 @@
 import logging
 import os
+import shutil
 from collections.abc import Iterator
 from pathlib import Path
 
@@ -7,6 +8,11 @@ import pytest
 import structlog
 
 from uyerip.utils.console import reset_console
+
+
+def pytest_configure() -> None:
+    if os.environ.get("UYERIP_REQUIRE_FFMPEG") == "1" and shutil.which("ffmpeg") is None:
+        raise pytest.UsageError("UYERIP_REQUIRE_FFMPEG=1 requires ffmpeg on PATH")
 
 
 def pytest_addoption(parser: pytest.Parser) -> None:

@@ -8,6 +8,7 @@ from uyerip.runtime import OptionOverrides, default_options, resolve_options
 from uyerip.services.errors import InvalidInputError
 from uyerip.services.jobs import Codec, ConversionMode
 from uyerip.services.models import PlaylistLayout, Quality
+from uyerip.services.naming import SinglesNumbering
 
 
 def settings_from(**sections: dict[str, Any]) -> Settings:
@@ -114,10 +115,14 @@ def test_invalid_mp3_encoding(spec: str) -> None:
 def test_layout_rules_override_legacy_naming() -> None:
     settings = settings_from(
         naming={"album_folder": "{album}"},
-        layout={"rules": [{"when": {"codec": "FLAC"}, "track": "Lossless/{title}"}]},
+        layout={
+            "rules": [{"when": {"codec": "FLAC"}, "track": "Lossless/{title}"}],
+            "singles_numbering": "chronological",
+        },
     )
 
     options = default_options(settings)
 
     assert options.layout.enabled
+    assert options.layout.singles_numbering is SinglesNumbering.CHRONOLOGICAL
     assert options.layout.rules[0].track == "Lossless/{title}"

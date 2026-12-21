@@ -3,6 +3,7 @@
 - `.github/workflows/ci.yml` triggers on push/PR to `main` and `dev` and is reusable via `workflow_call`. Workflow permissions are `contents: read`; actions are pinned to commit SHAs. Parallel jobs:
     - **`quality`** — `poe fmt-check`, `poe lint`, `poe lint-imports`, `poe typecheck`.
     - **`test`** — `poe test` (95% branch coverage) on Ubuntu and macOS.
+      Ubuntu installs ffmpeg and sets `UYERIP_REQUIRE_FFMPEG=1` so missing ffmpeg fails the test run.
     - **`lowest`** — installs the lowest allowed direct dependencies (`--resolution lowest-direct`) and runs pytest; it checks the declared lower bounds, which the lock does not.
     - **`build`** — `uv build` with a wheel smoke test (the `uyerip` console script runs from site-packages), `properdocs build --strict`, `poe audit`, trivy filesystem scan (CRITICAL/HIGH).
 - When tests need an external program, install it in the `test` job on both systems (`apt-get` on Linux, `brew list <tool> || brew install <tool>` on macOS) and in the `lowest` job.

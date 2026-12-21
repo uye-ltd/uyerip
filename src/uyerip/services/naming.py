@@ -2,6 +2,7 @@ import re
 import unicodedata
 from collections.abc import Collection, Mapping
 from dataclasses import dataclass
+from enum import StrEnum
 from pathlib import Path
 from string import Formatter
 from typing import Final
@@ -110,6 +111,21 @@ class LayoutRule:
                 raise InvalidInputError(f"Invalid layout condition: {key}={value!r}")
 
 
+class SinglesNumbering(StrEnum):
+    """Choose how numbered singles are placed in the library."""
+
+    APPEND = "append"
+    CHRONOLOGICAL = "chronological"
+
+    @classmethod
+    def parse(cls, value: str) -> SinglesNumbering:
+        """Read a numbering policy from its string value."""
+        try:
+            return cls(value)
+        except ValueError as exc:
+            raise InvalidInputError(f"Unknown singles numbering: {value!r}") from exc
+
+
 @dataclass(frozen=True, slots=True)
 class LayoutOptions:
     """Built-in layout, user templates, and single numbering policy."""
@@ -117,13 +133,14 @@ class LayoutOptions:
     enabled: bool = False
     track: str | None = None
     rules: tuple[LayoutRule, ...] = ()
-    singles_numbering: str = "append"
+    singles_numbering: SinglesNumbering = SinglesNumbering.APPEND
 
     def __post_init__(self) -> None:
         if self.track is not None:
             validate_path_template(self.track)
-        if self.singles_numbering not in {"append", "chronological"}:
-            raise InvalidInputError(f"Unknown singles numbering: {self.singles_numbering!r}")
+        object.__setattr__(
+            self, "singles_numbering", SinglesNumbering.parse(self.singles_numbering)
+        )
 
 
 @dataclass(frozen=True, slots=True)

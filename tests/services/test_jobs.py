@@ -196,6 +196,16 @@ def test_null_conversion_disables_it() -> None:
     assert DownloadOptions.from_dict({"conversion": {}}).conversion == ConversionOptions()
 
 
+@pytest.mark.parametrize("value", ["append", "chronological"])
+def test_singles_numbering_wire_value(value: str) -> None:
+    options = DownloadOptions.from_dict({"layout": {"singles_numbering": value}})
+
+    assert options.layout.singles_numbering.value == value
+    serialized = options.to_dict()["layout"]["singles_numbering"]
+    assert type(serialized) is str
+    assert serialized == value
+
+
 def _request_dict(**change: object) -> dict[str, Any]:
     return _json(DownloadRequest("req-1", (TRACK_REF,), FULL_OPTIONS).to_dict()) | change
 
@@ -213,6 +223,10 @@ def _request_dict(**change: object) -> dict[str, Any]:
         (
             _request_dict(options={"layout": {"rules": [{"when": {"source": 1}}]}}),
             "expected condition values",
+        ),
+        (
+            _request_dict(options={"layout": {"singles_numbering": "unknown"}}),
+            "Unknown singles numbering",
         ),
         (_request_dict(options={"quality": "LOW", "require_flac": True}), "FLAC requires lossless"),
         (_request_dict(options={"quality": "HI_RES"}), "options.quality"),

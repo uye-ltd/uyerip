@@ -12,7 +12,13 @@ from uyerip.services.models import (
     RunReport,
     TrackOutcome,
 )
-from uyerip.services.naming import MAX_COPY_SUFFIX_BYTES, LayoutOptions, LayoutRule, NamingOptions
+from uyerip.services.naming import (
+    MAX_COPY_SUFFIX_BYTES,
+    LayoutOptions,
+    LayoutRule,
+    NamingOptions,
+    SinglesNumbering,
+)
 
 ARTWORK_SIZES: Final = (80, 160, 320, 640, 1280)
 
@@ -220,7 +226,7 @@ class DownloadOptions:
                 "rules": [
                     {"track": rule.track, "when": dict(rule.when)} for rule in self.layout.rules
                 ],
-                "singles_numbering": self.layout.singles_numbering,
+                "singles_numbering": self.layout.singles_numbering.value,
             },
             "naming": _naming_to_dict(self.naming),
             "artwork": _artwork_to_dict(self.artwork),
@@ -278,7 +284,7 @@ def _layout_from(parent: Reader, base: LayoutOptions) -> LayoutOptions:
         reader.flag("enabled", base.enabled),
         reader.optional_text("track", base.track),
         rules,
-        reader.text("singles_numbering", base.singles_numbering),
+        SinglesNumbering.parse(reader.text("singles_numbering", base.singles_numbering.value)),
     )
 
 

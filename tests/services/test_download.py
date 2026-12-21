@@ -64,7 +64,7 @@ from uyerip.services.models import (
     RunReport,
     StreamInfo,
 )
-from uyerip.services.naming import LayoutOptions, LayoutRule
+from uyerip.services.naming import LayoutOptions, LayoutRule, SinglesNumbering
 from uyerip.services.numbering import FileIdentity
 
 ALBUM_REF = ItemRef(ItemKind.ALBUM, "10")
@@ -910,7 +910,7 @@ async def test_older_single_renumbers_existing_files_and_dry_run_previews_change
     harness.catalog.add_album(earlier, [make_track("31", earlier)])
     options = replace(
         options,
-        layout=LayoutOptions(enabled=True, singles_numbering="chronological"),
+        layout=LayoutOptions(enabled=True, singles_numbering=SinglesNumbering.CHRONOLOGICAL),
         conversion=MP3_COPY,
     )
     later_ref = ItemRef(ItemKind.ALBUM, later.id)
@@ -1004,7 +1004,8 @@ async def test_chronological_preserves_unreadable_owned_single(
     harness.catalog.add_album(later, [make_track("21", later)])
     harness.catalog.add_album(earlier, [make_track("31", earlier)])
     options = replace(
-        options, layout=LayoutOptions(enabled=True, singles_numbering="chronological")
+        options,
+        layout=LayoutOptions(enabled=True, singles_numbering=SinglesNumbering.CHRONOLOGICAL),
     )
     await run(harness, options, ItemRef(ItemKind.ALBUM, later.id))
     directory = tmp_path / "Artist" / "Singles"
@@ -1147,7 +1148,8 @@ async def test_retry_finishes_chronological_numbering_after_journal_error(
     harness.catalog.add_album(later, [make_track("21", later)])
     harness.catalog.add_album(earlier, [make_track("31", earlier)])
     options = replace(
-        options, layout=LayoutOptions(enabled=True, singles_numbering="chronological")
+        options,
+        layout=LayoutOptions(enabled=True, singles_numbering=SinglesNumbering.CHRONOLOGICAL),
     )
     await run(harness, options, later.ref)
 
@@ -1247,7 +1249,7 @@ async def test_renumber_failure_uses_ref_that_produced_folder(
     single = replace(make_album("20"), type=AlbumType.SINGLE)
     harness.catalog.add_album(single, [make_track("21", single)])
     single_ref = ItemRef(ItemKind.ALBUM, single.id)
-    layout = LayoutOptions(enabled=True, singles_numbering="chronological")
+    layout = LayoutOptions(enabled=True, singles_numbering=SinglesNumbering.CHRONOLOGICAL)
 
     def fail(_directory: Path, _moves: dict[Path, Path]) -> None:
         raise StorageError("rename denied")
