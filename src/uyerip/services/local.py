@@ -115,8 +115,7 @@ class LocalLibrary:
             raise
         directories: dict[Path, list[Path]] = {}
         for path in paths:
-            if not path.name.startswith(".uyerip"):
-                directories.setdefault(path.parent, []).append(path)
+            directories.setdefault(path.parent, []).append(path)
         return {directory: tuple(files) for directory, files in directories.items()}
 
     async def _library_files(self) -> tuple[Path, ...]:

@@ -5,7 +5,7 @@ import json
 import os
 import stat
 import sys
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Sequence
 from contextlib import asynccontextmanager
 from pathlib import Path
 from tempfile import NamedTemporaryFile
@@ -17,10 +17,11 @@ from uyerip.services.errors import StorageError
 from uyerip.services.models import MediaIdentity
 from uyerip.services.numbering import FileIdentity, IdentityReader
 
-_JOURNAL: Final = ".uyerip-renumber.json"
-_LOCK: Final = ".uyerip.lock"
-_FORCE_JOURNAL: Final = ".uyerip-replace.json"
-_NUMBERING: Final = ".uyerip-number-"
+_INTERNAL_PREFIX: Final = ".uyerip"
+_JOURNAL: Final = f"{_INTERNAL_PREFIX}-renumber.json"
+_LOCK: Final = f"{_INTERNAL_PREFIX}.lock"
+_FORCE_JOURNAL: Final = f"{_INTERNAL_PREFIX}-replace.json"
+_NUMBERING: Final = f"{_INTERNAL_PREFIX}-number-"
 _RENAME_EXCL: Final = 4
 _RENAME_NOREPLACE: Final = 1
 _AT_FDCWD: Final = -100
@@ -49,7 +50,7 @@ def entries(directory: Path) -> tuple[Path, ...]:
         return ()
     return tuple(
         sorted(
-            (path for path in directory.iterdir() if not path.name.startswith(".uyerip")),
+            (path for path in directory.iterdir() if not path.name.startswith(_INTERNAL_PREFIX)),
             key=lambda path: path.name.casefold(),
         )
     )
@@ -64,7 +65,9 @@ def _sync_directory(directory: Path) -> None:
 
 
 def _write_journal(directory: Path, state: dict[str, object], name: str = _JOURNAL) -> None:
-    with NamedTemporaryFile(mode="w", dir=directory, prefix=".uyerip-", delete=False) as file:
+    with NamedTemporaryFile(
+        mode="w", dir=directory, prefix=f"{_INTERNAL_PREFIX}-", delete=False
+    ) as file:
         temporary = Path(file.name)
         try:
             json.dump(state, file)
@@ -105,9 +108,11 @@ def _link_or_move(source: Path, target: Path) -> None:
 
 def ensure_publish_supported(directory: Path, *, replacement: bool = False) -> None:
     """Verify that the locked output folder supports exclusive publication."""
-    target = directory / f".uyerip-probe-{uuid4().hex}"
+    target = directory / f"{_INTERNAL_PREFIX}-probe-{uuid4().hex}"
     try:
-        with NamedTemporaryFile(dir=directory, prefix=".uyerip-probe-", delete=False) as file:
+        with NamedTemporaryFile(
+            dir=directory, prefix=f"{_INTERNAL_PREFIX}-probe-", delete=False
+        ) as file:
             source = Path(file.name)
         try:
             if replacement:
@@ -162,7 +167,9 @@ def _recover_force(directory: Path) -> None:
         state = _read_journal(journal)
         target = _journal_entry(directory, state["target"])
         backup = _journal_entry(directory, state["backup"])
-        if target.name.startswith(".uyerip") or not backup.name.startswith(".uyerip-backup-"):
+        if target.name.startswith(_INTERNAL_PREFIX) or not backup.name.startswith(
+            f"{_INTERNAL_PREFIX}-backup-"
+        ):
             raise ValueError("invalid replacement filenames")
         old, new = _read_identity(state["old"]), _read_identity(state["new"])
         saved, visible = file_identity(backup), file_identity(target)
@@ -202,7 +209,7 @@ def publish(part: Path, target: Path, expected: FileIdentity | None = None) -> N
             raise StorageError(f"Replacement target changed: {target}")
 
         directory = target.parent
-        backup = directory / f".uyerip-backup-{uuid4().hex}"
+        backup = directory / f"{_INTERNAL_PREFIX}-backup-{uuid4().hex}"
         _write_journal(
             directory,
             {"target": target.name, "backup": backup.name, "old": expected, "new": staged},
@@ -291,7 +298,7 @@ def _read_moves(state: dict[str, object]) -> tuple[str, list[tuple[str, str, str
             )
             or old.startswith(".")
             or new.startswith(".")
-            or not staged.startswith(".uyerip-move-")
+            or not staged.startswith(f"{_INTERNAL_PREFIX}-move-")
             or type(inode) is not int
         ):
             raise ValueError("invalid rename entry")
@@ -342,7 +349,7 @@ def apply_renames(directory: Path, moves: dict[Path, Path]) -> None:
         identity = file_identity(old)
         if identity is None or not identity.regular:
             raise StorageError(f"Renumbering source changed: {old}")
-        rows.append((old.name, f".uyerip-move-{uuid4().hex}", new.name, identity.inode))
+        rows.append((old.name, f"{_INTERNAL_PREFIX}-move-{uuid4().hex}", new.name, identity.inode))
     _write_journal(directory, {"phase": "stage", "moves": rows})
     recover(directory)
 
@@ -352,7 +359,9 @@ def _walk_files(root: Path) -> tuple[Path, ...]:
         path
         for directory, _, filenames in root.walk()
         for name in sorted(filenames, key=str.casefold)
-        if not (path := directory / name).is_symlink() and path.is_file()
+        if not name.startswith(_INTERNAL_PREFIX)
+        and not (path := directory / name).is_symlink()
+        and path.is_file()
     )
 
 
@@ -393,12 +402,19 @@ class FileLibraryStore:
         await run_file_mutation(remove_file, path)
 
     async def walk_files(self, root: Path) -> tuple[Path, ...]:
-        """List regular files without following symbolic links."""
+        """List visible regular files without following symbolic links."""
         return await asyncio.to_thread(_walk_files, root)
 
     async def read_identity(self, path: Path) -> MediaIdentity | None:
         """Read ownership metadata from a file."""
         return await asyncio.to_thread(self._read_owned, path)
+
+    async def read_identities(self, paths: Sequence[Path]) -> tuple[MediaIdentity | None, ...]:
+        """Read ownership metadata in input order in one worker call."""
+        return await asyncio.to_thread(self._read_batch, paths)
+
+    def _read_batch(self, paths: Sequence[Path]) -> tuple[MediaIdentity | None, ...]:
+        return tuple(self._read_owned(path) for path in paths)
 
     def _read_owned(self, path: Path) -> MediaIdentity | None:
         return None if path.is_symlink() else self._read(path)

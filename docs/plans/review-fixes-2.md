@@ -52,7 +52,7 @@ Copy this file to `docs/plans/review-fixes-2.md` and work from it there.
 | 1 | Session and auth: B1, B2, B3 | sonnet | done |
 | 2 | Worker isolates transport errors: B4 | sonnet | done |
 | 3 | `downloads.verify_existing` setting: P1 | sonnet | done |
-| 4 | Internal names in the adapter, batched history reads: A1, P2 | sonnet | pending |
+| 4 | Internal names in the adapter, batched history reads: A1, P2 | sonnet | done |
 | 5 | Incremental playlist resolution: P3 | opus | pending |
 | 6 | `SinglesNumbering`, number-prefix helper, ffmpeg in CI: A2, A3, T1 | haiku | pending |
 
@@ -188,3 +188,10 @@ Copy this file to `docs/plans/review-fixes-2.md` and work from it there.
 - Serialized requests retain the setting. Older requests without the key use the supplied option default, or `true` when no defaults are supplied.
 - Four regression cases failed before implementation. The default-behavior control passed. All 146 focused tests passed after implementation. `uv run poe check` passed all 823 tests with 97.94% coverage. `uv run --group docs properdocs build --strict` passed.
 - Two live CLI runs against the configured album with verification disabled downloaded five tracks and then skipped all five. Both exited 0. `history list` exited 0 and returned five entries from the temporary library. The counting fake confirmed zero verification calls on the repeat run. No deviations from the stage requirements.
+
+### 2026-12-21 — Stage 4
+
+- The library adapter shares an internal filename prefix across directory listings, recursive walks, and transaction name builders. Local discovery uses the adapter filter. Downloads retain their staged filename pattern in a named constant.
+- History reads ownership tags in one worker-thread call. The adapter returns results in path order, and history preserves sorting, limits, and the conversion of `OSError` to `StorageError`.
+- Two regression tests failed before implementation. All 137 focused tests passed afterward. `uv run poe check` passed all 825 tests with 97.95% coverage. `uv run --group docs properdocs build --strict` passed.
+- The real `uyerip -f json history list` exited 0 and returned five entries from the Stage 3 library, with logs directed to a temporary directory. No deviations from the stage requirements.

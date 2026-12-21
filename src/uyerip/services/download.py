@@ -697,9 +697,11 @@ class _Run:
             candidate = nominal.with_stem(f"{nominal.stem} ({number})")
         return replace(target, path=candidate)
 
+    _TEMPORARY_PREFIX: Final = ".uyerip-part-"
+
     @staticmethod
     def _temporary(path: Path) -> Path:
-        return path.with_name(f".uyerip-part-{uuid4().hex}{path.suffix}")
+        return path.with_name(f"{_Run._TEMPORARY_PREFIX}{uuid4().hex}{path.suffix}")
 
     async def _tag_verify(self, job: TrackJob, part: Path, tags: TrackTags) -> None:
         await self._ports.run_blocking(self._ports.tagger.write, part, tags)

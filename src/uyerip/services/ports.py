@@ -227,11 +227,15 @@ class LibraryStore(Protocol):
         ...
 
     async def walk_files(self, root: Path) -> tuple[Path, ...]:
-        """List regular files without following symbolic links."""
+        """List visible regular files without following symbolic links."""
         ...
 
     async def read_identity(self, path: Path) -> MediaIdentity | None:
         """Read ownership metadata from a file."""
+        ...
+
+    async def read_identities(self, paths: Sequence[Path]) -> tuple[MediaIdentity | None, ...]:
+        """Read ownership metadata in the same order as the supplied paths."""
         ...
 
     async def ensure_publish_supported(self, directory: Path, *, replacement: bool = False) -> None:

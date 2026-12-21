@@ -311,3 +311,11 @@ def test_clear_numbering_maps_unlink_errors(tmp_path: Path) -> None:
         clear_numbering(tmp_path)
 
     assert journal.is_dir()
+
+
+async def test_walk_files_hides_internal_names(tmp_path: Path) -> None:
+    for name in (".uyerip-part-a.flac", ".uyerip-backup-a.flac", ".uyerip.lock", "a.flac"):
+        (tmp_path / name).touch()
+    store = library_store.FileLibraryStore(lambda path: None)
+
+    assert await store.walk_files(tmp_path) == (tmp_path / "a.flac",)

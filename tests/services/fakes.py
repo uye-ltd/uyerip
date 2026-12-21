@@ -334,11 +334,16 @@ class CountingLibraryStore(FileLibraryStore):
     def __init__(self, read: IdentityReader) -> None:
         super().__init__(read)
         self.identity_reads = 0
+        self.identity_batches: list[tuple[Path, ...]] = []
         self.walks = 0
 
     async def read_identity(self, path: Path) -> MediaIdentity | None:
         self.identity_reads += 1
         return await super().read_identity(path)
+
+    async def read_identities(self, paths: Sequence[Path]) -> tuple[MediaIdentity | None, ...]:
+        self.identity_batches.append(tuple(paths))
+        return await super().read_identities(paths)
 
     async def walk_files(self, root: Path) -> tuple[Path, ...]:
         self.walks += 1
