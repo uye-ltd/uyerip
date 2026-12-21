@@ -51,7 +51,7 @@ Copy this file to `docs/plans/review-fixes-2.md` and work from it there.
 | --- | --- | --- | --- |
 | 1 | Session and auth: B1, B2, B3 | sonnet | done |
 | 2 | Worker isolates transport errors: B4 | sonnet | done |
-| 3 | `downloads.verify_existing` setting: P1 | sonnet | pending |
+| 3 | `downloads.verify_existing` setting: P1 | sonnet | done |
 | 4 | Internal names in the adapter, batched history reads: A1, P2 | sonnet | pending |
 | 5 | Incremental playlist resolution: P3 | opus | pending |
 | 6 | `SinglesNumbering`, number-prefix helper, ffmpeg in CI: A2, A3, T1 | haiku | pending |
@@ -181,3 +181,10 @@ Copy this file to `docs/plans/review-fixes-2.md` and work from it there.
 - The worker isolates publish, ack, and nack exceptions and counts each failed call in `WorkerStats.transport_errors`. Disposition counters record successful calls. A failed publication requeues the job, including when publishing a request failure report. Job source errors still propagate.
 - Five transport regression cases failed before the fix. All 11 worker tests passed after the fix, including the job source error check.
 - `uv run poe check` passed all 820 tests with 97.94% coverage. `uv run --group docs properdocs build --strict` passed. No deviations from the stage requirements.
+
+### 2026-12-21 — Stage 3
+
+- Added `downloads.verify_existing` (default `true`) and documented its environment variable. Album repeats and offline direct-track reuse can skip decoding regular files whose ownership and profile match. Fresh downloads and files being renumbered still undergo verification.
+- Serialized requests retain the setting. Older requests without the key use the supplied option default, or `true` when no defaults are supplied.
+- Four regression cases failed before implementation. The default-behavior control passed. All 146 focused tests passed after implementation. `uv run poe check` passed all 823 tests with 97.94% coverage. `uv run --group docs properdocs build --strict` passed.
+- Two live CLI runs against the configured album with verification disabled downloaded five tracks and then skipped all five. Both exited 0. `history list` exited 0 and returned five entries from the temporary library. The counting fake confirmed zero verification calls on the repeat run. No deviations from the stage requirements.

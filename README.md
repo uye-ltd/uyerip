@@ -285,7 +285,7 @@ On macOS, `uyerip auth import-desktop` instead reads the session of an already s
 | `UYERIP_CONSOLE__*` | Rich console (width, colors, markup, quiet mode) |
 | `UYERIP_LOG__*` | Log levels, console renderer, log directory, file rotation, request journal retention |
 | `UYERIP_TIDAL__*` | Quality, session file, credential overrides, country code |
-| `UYERIP_DOWNLOADS__*` | Download folder, concurrency, rate limit, timeouts, retries |
+| `UYERIP_DOWNLOADS__*` | Download folder, concurrency, rate limit, timeouts, retries, existing-file verification |
 | `UYERIP_NAMING__*` | Legacy naming templates and filename sanitization |
 | `UYERIP_LAYOUT__*` | Relative path templates, rules, and Singles numbering |
 | `UYERIP_PLAYLISTS__*` | Playlist layout and numbering |
@@ -293,6 +293,11 @@ On macOS, `uyerip auth import-desktop` instead reads the session of an already s
 | `UYERIP_ARTWORK__*` | Cover embedding and saving |
 | `UYERIP_METADATA__*` | Lyrics, credits, ReplayGain, excluded tags |
 | `UYERIP_CONVERSION__FFMPEG_PATH` | ffmpeg executable |
+
+By default, uyerip decodes existing files with ffmpeg before skipping them. Set
+`UYERIP_DOWNLOADS__VERIFY_EXISTING=false` to skip decoding when the file is regular
+and its embedded ownership tags match. Fresh downloads and files being renumbered
+still undergo verification.
 
 ```env
 UYERIP_LOG__LEVEL=DEBUG

@@ -253,6 +253,43 @@ async def test_skips_verified_tracks_unless_forced(
     assert sorted(harness.fetcher.fetched) == ["1", "2"]
 
 
+@pytest.mark.parametrize("verify_existing", [True, False])
+async def test_repeat_album_verification(
+    harness: Harness,
+    options: DownloadOptions,
+    monkeypatch: pytest.MonkeyPatch,
+    verify_existing: bool,
+) -> None:
+    verified: list[Path] = []
+    verify = harness.transcoder.verify
+
+    async def count(path: Path, expected_duration: float | None = None) -> None:
+        verified.append(path)
+        await verify(path, expected_duration)
+
+    monkeypatch.setattr(harness.transcoder, "verify", count)
+    if not verify_existing:
+        options = replace(options, verify_existing=False)
+
+    assert (await run(harness, options)).downloaded == 2
+    assert len(verified) >= 2
+    verified.clear()
+
+    assert (await run(harness, options)).skipped == 2
+    assert len(verified) == (2 if verify_existing else 0)
+
+
+def test_request_preserves_verify_existing() -> None:
+    defaults = DownloadOptions(verify_existing=False)
+    request = DownloadRequest("req-1", (ALBUM_REF,), defaults)
+    data = request.to_dict()
+
+    assert DownloadRequest.from_dict(data) == request
+    del data["options"]["verify_existing"]
+    assert DownloadRequest.from_dict(data).options.verify_existing is True
+    assert DownloadRequest.from_dict(data, defaults) == request
+
+
 async def test_unmanaged_file_is_preserved(
     harness: Harness, options: DownloadOptions, tmp_path: Path
 ) -> None:

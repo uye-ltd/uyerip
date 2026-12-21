@@ -30,12 +30,14 @@ def test_settings_use_code_defaults() -> None:
 
 def test_nested_environment_variables(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     monkeypatch.setenv("UYERIP_CONSOLE__WIDTH", "120")
+    monkeypatch.setenv("UYERIP_DOWNLOADS__VERIFY_EXISTING", "false")
     monkeypatch.setenv("UYERIP_LOG__LEVEL", "WARNING")
     monkeypatch.setenv("UYERIP_LOG__DIR", str(tmp_path))
 
     settings = load_settings()
 
     assert settings.console.width == 120
+    assert settings.downloads.verify_existing is False
     assert settings.log.level == "WARNING"
     assert settings.log.resolved_dir == tmp_path
 

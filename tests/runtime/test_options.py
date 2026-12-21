@@ -17,7 +17,12 @@ def settings_from(**sections: dict[str, Any]) -> Settings:
 def test_default_options_follow_settings(tmp_path: Path) -> None:
     settings = settings_from(
         tidal={"quality": "HIGH"},
-        downloads={"folder": tmp_path, "max_concurrent": 3, "disc_subdirectories": False},
+        downloads={
+            "folder": tmp_path,
+            "max_concurrent": 3,
+            "disc_subdirectories": False,
+            "verify_existing": False,
+        },
         naming={"album_folder": "{album}", "ascii_only": True, "max_name_bytes": 100},
         playlists={"layout": "library", "album_as_playlist": False, "renumber": False},
         artist={"main_artist_only": True},
@@ -30,6 +35,7 @@ def test_default_options_follow_settings(tmp_path: Path) -> None:
     assert options.quality is Quality.HIGH
     assert options.output_dir == tmp_path
     assert options.max_concurrent == 3
+    assert options.verify_existing is False
     assert options.playlist_layout is PlaylistLayout.LIBRARY
     assert (options.album_as_playlist, options.renumber) == (False, False)
     assert options.naming.album_folder == "{album}"

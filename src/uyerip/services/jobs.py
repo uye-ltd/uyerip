@@ -190,6 +190,7 @@ class DownloadOptions:
     metadata: MetadataOptions = field(default_factory=MetadataOptions)
     artist: ArtistOptions = field(default_factory=ArtistOptions)
     require_flac: bool = False
+    verify_existing: bool = True
 
     def __post_init__(self) -> None:
         if self.verification_retries < 0:
@@ -226,6 +227,7 @@ class DownloadOptions:
             "metadata": _metadata_to_dict(self.metadata),
             "artist": _artist_to_dict(self.artist),
             "require_flac": self.require_flac,
+            "verify_existing": self.verify_existing,
         }
 
     @classmethod
@@ -251,6 +253,7 @@ class DownloadOptions:
             metadata=_metadata_from(reader, base.metadata),
             artist=_artist_from(reader, base.artist),
             require_flac=reader.flag("require_flac", base.require_flac),
+            verify_existing=reader.flag("verify_existing", base.verify_existing),
         )
 
 

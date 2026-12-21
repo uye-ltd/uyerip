@@ -66,6 +66,7 @@ def default_options(settings: Settings) -> DownloadOptions:
         renumber=settings.playlists.renumber,
         dry_run=False,
         max_concurrent=settings.downloads.max_concurrent,
+        verify_existing=settings.downloads.verify_existing,
         naming=NamingOptions(
             album_folder=settings.naming.album_folder,
             track_file=settings.naming.track_file,

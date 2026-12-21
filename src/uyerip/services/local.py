@@ -278,7 +278,7 @@ class LocalLibrary:
                 try:
                     if await self._store.resolve_path(path.parent) != path.parent:
                         continue
-                    if not self._options.dry_run:
+                    if not self._options.dry_run and self._options.verify_existing:
                         await self.verify(path)
                 except MediaError, OSError:
                     continue
@@ -348,7 +348,7 @@ class LocalLibrary:
         quality: Quality,
         blocked: Collection[Path],
     ) -> tuple[Path | None, ...]:
-        """Find verified local outputs for the requested targets."""
+        """Find matching local outputs, decoding them when configured."""
         ready: list[Path | None] = []
         for target in targets:
             if blocked and await self._store.resolve_path(target.path.parent) in blocked:
@@ -357,10 +357,11 @@ class LocalLibrary:
             for path, identity in await self.candidates(target, job):
                 if not self.matches_profile(target, identity, quality):
                     continue
-                try:
-                    await self.verify(path, job.track.duration or None)
-                except MediaError, OSError:
-                    continue
+                if self._options.verify_existing:
+                    try:
+                        await self.verify(path, job.track.duration or None)
+                    except MediaError, OSError:
+                        continue
                 ready.append(path)
                 break
             else:

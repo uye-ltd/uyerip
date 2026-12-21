@@ -169,6 +169,9 @@ class DownloadSettings(BaseModel):
     connect_timeout: float = Field(default=10.0, gt=0, description="Connect timeout in seconds")
     read_timeout: float = Field(default=30.0, gt=0, description="Read timeout in seconds")
     max_retries: int = Field(default=5, ge=0, description="Retries per failed request")
+    verify_existing: bool = Field(
+        default=True, description="Decode existing files with ffmpeg before skipping them"
+    )
     disc_subdirectories: bool = Field(
         default=True, description="Put multi-disc albums into per-disc subdirectories"
     )
