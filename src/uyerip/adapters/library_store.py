@@ -12,7 +12,7 @@ from tempfile import NamedTemporaryFile
 from typing import Final
 from uuid import uuid4
 
-from uyerip.adapters.files import file_lock, run_file_mutation
+from uyerip.adapters.files import file_lock, remove_file, run_file_mutation
 from uyerip.services.errors import StorageError
 from uyerip.services.models import MediaIdentity
 from uyerip.services.numbering import FileIdentity, IdentityReader
@@ -356,6 +356,10 @@ def _walk_files(root: Path) -> tuple[Path, ...]:
     )
 
 
+def _resolve_path(path: Path | None) -> Path:
+    return (path if path is not None else Path.cwd()).resolve()
+
+
 def _prepare_folder(directory: Path, root: Path) -> None:
     if not directory.resolve().is_relative_to(root.resolve()):
         raise StorageError(f"Output directory escapes download root: {directory}")
@@ -375,6 +379,18 @@ class FileLibraryStore:
         await asyncio.to_thread(_prepare_folder, directory, root)
         async with file_lock(directory / _LOCK):
             yield
+
+    async def resolve_path(self, path: Path | None) -> Path:
+        """Resolve a path or the working directory in a worker thread."""
+        return await asyncio.to_thread(_resolve_path, path)
+
+    async def absolute_path(self, path: Path) -> Path:
+        """Make a path absolute without resolving symbolic links."""
+        return await asyncio.to_thread(path.absolute)
+
+    async def remove(self, path: Path) -> None:
+        """Delete a staged file if it exists."""
+        await run_file_mutation(remove_file, path)
 
     async def walk_files(self, root: Path) -> tuple[Path, ...]:
         """List regular files without following symbolic links."""

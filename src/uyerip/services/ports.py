@@ -214,6 +214,18 @@ class LibraryStore(Protocol):
         """Hold the exclusive output folder lock."""
         ...
 
+    async def resolve_path(self, path: Path | None) -> Path:
+        """Resolve a path or the working directory when no path is supplied."""
+        ...
+
+    async def absolute_path(self, path: Path) -> Path:
+        """Make a path absolute while preserving symbolic links."""
+        ...
+
+    async def remove(self, path: Path) -> None:
+        """Delete a staged file if it exists."""
+        ...
+
     async def walk_files(self, root: Path) -> tuple[Path, ...]:
         """List regular files without following symbolic links."""
         ...

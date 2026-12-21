@@ -33,6 +33,7 @@ The pages below are generated from public objects in `src/uyerip/`.
 | `uyerip.services.concurrency` | Race work against a cancel token and share per-key tasks |
 | `uyerip.services.resolve` | Turn references into track jobs |
 | `uyerip.services.download` | Download a request: fallback, tagging, conversion, report |
+| `uyerip.services.local` | Inspect local media and cache file checks within a download run |
 | `uyerip.services.search` | Search the catalog with input validation |
 | `uyerip.services.history` | List downloads by their ownership tags |
 | `uyerip.services.numbering` | Plan chronological filenames |

@@ -9,6 +9,7 @@ import pytest
 from tests.services.fakes import (
     NOW,
     PLAYLIST_ID,
+    CountingLibraryStore,
     Harness,
     ListSink,
     make_album,
@@ -26,6 +27,7 @@ from uyerip.services.errors import (
     AuthRequiredError,
     DownloadIncompleteError,
     JournalError,
+    MediaError,
     NotFoundError,
     PlaybackDeniedError,
     RunCancelledError,
@@ -48,6 +50,7 @@ from uyerip.services.jobs import (
     TrackProgress,
     TrackStarted,
 )
+from uyerip.services.local import LocalLibrary
 from uyerip.services.models import (
     AlbumType,
     ItemKind,
@@ -58,8 +61,10 @@ from uyerip.services.models import (
     PlaylistLayout,
     Quality,
     RunReport,
+    StreamInfo,
 )
 from uyerip.services.naming import LayoutOptions, LayoutRule
+from uyerip.services.numbering import FileIdentity
 
 ALBUM_REF = ItemRef(ItemKind.ALBUM, "10")
 PLAYLIST_REF = ItemRef(ItemKind.PLAYLIST, PLAYLIST_ID)
@@ -1149,3 +1154,238 @@ async def test_later_track_retries_failed_cover_fetch(
     assert report.downloaded == 2
     assert (tmp_path / ALBUM_DIR / "cover.jpg").read_bytes() == b"jpeg:cover-10:1280"
     assert harness.artwork.calls == [("cover-10", 1280)] * 2
+
+
+async def test_copy_verifies_existing_original_once(
+    harness: Harness, options: DownloadOptions, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    ref = ItemRef(ItemKind.TRACK, "1")
+    original = (await run(harness, options, ref)).outcomes[0].path
+    assert original is not None
+    verified: list[Path] = []
+    verify = harness.transcoder.verify
+
+    async def count(path: Path, expected_duration: float | None = None) -> None:
+        verified.append(path)
+        await verify(path, expected_duration)
+
+    monkeypatch.setattr(harness.transcoder, "verify", count)
+    report = await run(harness, replace(options, conversion=MP3_COPY), ref)
+
+    assert report.downloaded == 1
+    assert len(verified) == 2, verified
+    assert verified.count(original) == 1
+
+
+async def test_numbered_singles_read_each_identity_once(
+    harness: Harness, options: DownloadOptions
+) -> None:
+    refs = []
+    for index in range(10, 22):
+        album = replace(make_album(str(index)), type=AlbumType.SINGLE)
+        track = make_track(str(index), album)
+        harness.catalog.add_album(album, [track])
+        refs.append(ItemRef(ItemKind.ALBUM, album.id))
+    options = replace(options, layout=LayoutOptions(enabled=True))
+    assert (await run(harness, options, *refs[:6])).downloaded == 6
+    ports = harness.ports
+    request = DownloadRequest("numbered", tuple(refs[6:]), options)
+    report = await download(request, ports, harness.sink, harness.cancel)
+
+    assert report.downloaded == 6
+    assert isinstance(ports.library, CountingLibraryStore)
+    assert 6 <= ports.library.identity_reads <= 12
+
+
+async def test_offline_resolution_walks_root_once(
+    harness: Harness, options: DownloadOptions
+) -> None:
+    options = replace(options, layout=LayoutOptions(enabled=True, track="Music/{title}"))
+    refs = tuple(ItemRef(ItemKind.TRACK, str(index)) for index in (1, 2))
+    assert (await run(harness, options, *refs)).downloaded == 2
+    for ref in refs:
+        harness.catalog.errors[f"get_track:{ref.id}"] = NotFoundError("gone")
+    ports = harness.ports
+    request = DownloadRequest("offline", refs, options)
+    report = await download(request, ports, harness.sink, harness.cancel)
+
+    assert report.skipped == 2
+    assert isinstance(ports.library, CountingLibraryStore)
+    assert ports.library.walks == 1
+
+
+async def test_replacement_target_changed_after_candidate_lookup(
+    harness: Harness, options: DownloadOptions, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    ref = ItemRef(ItemKind.TRACK, "1")
+    path = (await run(harness, options, ref)).outcomes[0].path
+    assert path is not None
+    ports = harness.ports
+    fingerprint = ports.library.file_identity
+    calls = 0
+
+    async def replace_after_match(candidate: Path) -> FileIdentity | None:
+        nonlocal calls
+        result = await fingerprint(candidate)
+        if candidate == path:
+            calls += 1
+            if calls == 3:
+                replacement = path.with_suffix(".external")
+                replacement.write_bytes(b"external")
+                replacement.replace(path)
+        return result
+
+    monkeypatch.setattr(ports.library, "file_identity", replace_after_match)
+    request = DownloadRequest("changed", (ref,), replace(options, force=True))
+    report = await download(request, ports, harness.sink, harness.cancel)
+
+    assert report.failed == 1
+    assert report.outcomes[0].reason == f"Replacement target changed: {path}"
+    assert path.read_bytes() == b"external"
+
+
+async def test_local_conversion_source_changes_before_lock(
+    harness: Harness, options: DownloadOptions, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    ref = ItemRef(ItemKind.TRACK, "1")
+    path = (await run(harness, options, ref)).outcomes[0].path
+    assert path is not None
+    recover = library_store.recover
+
+    def remove_source(directory: Path) -> None:
+        recover(directory)
+        path.unlink(missing_ok=True)
+
+    monkeypatch.setattr(library_store, "recover", remove_source)
+    harness.transcoder.result = "fail"
+    report = await run(harness, replace(options, conversion=MP3_COPY), ref)
+
+    assert report.failed == 1
+    assert f"Local conversion source changed: {path}" in (report.outcomes[0].reason or "")
+
+
+async def test_verification_retry_rejects_replacement_stream_with_other_format(
+    harness: Harness, options: DownloadOptions, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    get_stream = harness.streams.get_stream
+
+    async def replace_format(track_id: str, quality: Quality) -> StreamInfo:
+        stream = await get_stream(track_id, quality)
+        if len(harness.streams.calls) == 2:
+            return replace(stream, codec="aac", extension="m4a")
+        return stream
+
+    monkeypatch.setattr(harness.streams, "get_stream", replace_format)
+    harness.transcoder.verify_failures = 1
+    report = await run(harness, options, ItemRef(ItemKind.TRACK, "1"))
+
+    assert report.failed == 1
+    assert report.outcomes[0].reason == "The replacement stream differs from the requested format"
+
+
+async def test_legacy_offline_track_cannot_prove_multi_disc_rule(
+    harness: Harness, options: DownloadOptions
+) -> None:
+    layout = LayoutOptions(
+        enabled=True,
+        track="Music/{title}",
+        rules=(LayoutRule("Multi/{title}", (("multi_disc", False),)),),
+    )
+    options = replace(options, layout=layout)
+    ref = ItemRef(ItemKind.TRACK, "1")
+    path = (await run(harness, options, ref)).outcomes[0].path
+    assert path is not None
+    assert path.parent.name == "Multi"
+    key = harness.tagger.file_key(path)
+    harness.tagger.identities[key] = replace(
+        harness.tagger.identities[key],
+        layout_key=None,
+        relative_placement=None,
+        legacy_naming=(("title", "Song 1"),),
+    )
+    harness.catalog.errors["get_track:1"] = NotFoundError("gone")
+
+    report = await run(harness, options, ref)
+
+    assert report.failed == 1
+    assert report.outcomes[0].path is None
+
+
+async def test_offline_placement_listing_failure_becomes_warning(
+    harness: Harness, options: DownloadOptions, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    options = replace(options, layout=LayoutOptions(enabled=True, track="Music/{title}"))
+    refs = tuple(ItemRef(ItemKind.TRACK, str(index)) for index in (1, 2))
+    for ref in refs:
+        harness.catalog.errors[f"get_track:{ref.id}"] = NotFoundError("gone")
+    ports = harness.ports
+    walks = 0
+
+    async def fail(_root: Path) -> tuple[Path, ...]:
+        nonlocal walks
+        walks += 1
+        raise OSError("listing unavailable")
+
+    monkeypatch.setattr(ports.library, "walk_files", fail)
+    request = DownloadRequest("offline-failure", refs, options)
+    report = await download(request, ports, harness.sink, harness.cancel)
+
+    assert report.failed == 2
+    assert {outcome.warnings for outcome in report.outcomes} == {
+        ("Cannot check local placement: listing unavailable",)
+    }
+    assert walks == 1
+
+
+async def test_local_library_rechecks_replaced_file(
+    harness: Harness, options: DownloadOptions
+) -> None:
+    report = await run(harness, options, ItemRef(ItemKind.TRACK, "1"))
+    path = report.outcomes[0].path
+    assert path is not None
+    ports = harness.ports
+    assert isinstance(ports.library, CountingLibraryStore)
+    local = LocalLibrary(ports.library, ports.transcoder, options, path.parent)
+
+    identity = await local.identity(path)
+    assert identity is not None
+    assert await local.identity(path) == identity
+    await local.verify(path)
+    assert ports.library.identity_reads == 1
+
+    replacement = path.with_suffix(".external")
+    replacement.write_bytes(b"replacement")
+    replacement_identity = replace(identity, track_id="2")
+    harness.tagger.identities[harness.tagger.file_key(replacement)] = replacement_identity
+    replacement.replace(path)
+    harness.transcoder.verify_failures = 1
+
+    assert await local.identity(path) == replacement_identity
+    assert ports.library.identity_reads == 2
+    with pytest.raises(MediaError, match="Verification failed"):
+        await local.verify(path)
+    await local.verify(path)
+    harness.transcoder.verify_failures = 1
+    await local.verify(path)
+    assert harness.transcoder.verify_failures == 1
+    with pytest.raises(MediaError, match="Verification failed"):
+        await local.verify(path, expected_duration=1)
+
+
+async def test_local_library_walk_observes_publication_after_snapshot(
+    harness: Harness, options: DownloadOptions, tmp_path: Path
+) -> None:
+    options = replace(options, layout=LayoutOptions(enabled=True, track="Music/{title}"))
+    ports = harness.ports
+    assert isinstance(ports.library, CountingLibraryStore)
+    root = await ports.library.resolve_path(tmp_path)
+    local = LocalLibrary(ports.library, ports.transcoder, options, root)
+    assert await local.local_direct("1", "track") == ()
+
+    report = await run(harness, options, ItemRef(ItemKind.TRACK, "1"))
+    path = report.outcomes[0].path
+    assert path is not None
+    local.invalidate(path.parent)
+
+    assert await local.local_direct("1", "track") == (path,)
+    assert ports.library.walks == 1
