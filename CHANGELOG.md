@@ -2,6 +2,32 @@
 
 All notable changes to this project will be documented in this file.
 
+## v0.2.0 (2026-12-21)
+
+### Feat
+
+- **downloads**: allow skipping existing file verification
+- manage verified downloads as a self-describing library
+- **cli**: add FLAC and MP3 output flags
+
+### Fix
+
+- preserve numbering semantics and require ffmpeg in Linux CI
+- resolve playlist metadata in batches
+- filter internal library files and batch history reads
+- **worker**: isolate job transport failures
+- **auth**: serialize session mutations and recover corrupt logout
+- correct download scheduling, cover retries, and worker rejection
+- resume numbering and reuse verified local audio
+- report partial downloads and requeue journal failures
+- confine cover art to built-in release folders
+- publish and recover audio without clobbering files
+
+### Refactor
+
+- **download**: cache local library inspection per run
+- put library storage behind an async port
+
 ## v0.1.0 (2026-12-18)
 
 ### Feat
