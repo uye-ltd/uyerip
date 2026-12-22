@@ -64,7 +64,7 @@ async def _finish_file_task[T](task: asyncio.Task[T]) -> T:
 
 
 async def run_file_mutation[T, **P](
-    operation: Callable[P, T], *args: P.args, **kwargs: P.kwargs
+    operation: Callable[P, T], /, *args: P.args, **kwargs: P.kwargs
 ) -> T:
     """Finish work in the thread before cancellation can release a caller's lock."""
     task = asyncio.create_task(asyncio.to_thread(operation, *args, **kwargs))

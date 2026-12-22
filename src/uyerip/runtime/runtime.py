@@ -12,6 +12,7 @@ from pydantic import SecretStr
 from uyerip.adapters.artwork import TidalArtwork, save_cover
 from uyerip.adapters.fetch import HttpAudioFetcher
 from uyerip.adapters.ffmpeg import FfmpegTranscoder
+from uyerip.adapters.files import run_file_mutation
 from uyerip.adapters.library_store import FileLibraryStore
 from uyerip.adapters.session_store import SPOTIFY_SESSIONS, TIDAL_SESSIONS, JsonSessionStore
 from uyerip.adapters.spotify.auth import AppTokens, SpotifyAuth
@@ -304,6 +305,7 @@ class Runtime:
             library=FileLibraryStore(read_identity),
             save_cover=save_cover,
             spotify=None if spotify is None else spotify.catalog,
+            run_blocking=run_file_mutation,
         )
 
 

@@ -5,7 +5,8 @@ import json
 import os
 import stat
 import sys
-from collections.abc import AsyncIterator, Sequence
+import time
+from collections.abc import AsyncIterator, Callable, Sequence
 from contextlib import asynccontextmanager
 from pathlib import Path
 from tempfile import NamedTemporaryFile
@@ -16,18 +17,26 @@ from uyerip.adapters.files import file_lock, remove_file, run_file_mutation
 from uyerip.services.errors import StorageError
 from uyerip.services.models import MediaIdentity
 from uyerip.services.numbering import FileIdentity, IdentityReader
+from uyerip.utils.log import get_logger
 
 _INTERNAL_PREFIX: Final = ".uyerip"
 _JOURNAL: Final = f"{_INTERNAL_PREFIX}-renumber.json"
 _LOCK: Final = f"{_INTERNAL_PREFIX}.lock"
 _FORCE_JOURNAL: Final = f"{_INTERNAL_PREFIX}-replace.json"
 _NUMBERING: Final = f"{_INTERNAL_PREFIX}-number-"
+_PROBE: Final = f"{_INTERNAL_PREFIX}-probe-"
+
+# The download use case names its staged files; journals never refer to files with these prefixes.
+_TEMPORARY: Final = (f"{_INTERNAL_PREFIX}-part-", _PROBE)
+
+_TEMPORARY_MAX_AGE_SECONDS: Final = 24 * 60 * 60
 _RENAME_EXCL: Final = 4
 _RENAME_NOREPLACE: Final = 1
 _AT_FDCWD: Final = -100
 _LINK_UNSUPPORTED: Final = {errno.ENOSYS, errno.ENOTSUP, errno.EPERM, errno.EXDEV, errno.EMLINK}
 
 
+log = get_logger()
 _libc = ctypes.CDLL(None, use_errno=True)
 
 
@@ -108,11 +117,9 @@ def _link_or_move(source: Path, target: Path) -> None:
 
 def ensure_publish_supported(directory: Path, *, replacement: bool = False) -> None:
     """Verify that the locked output folder supports exclusive publication."""
-    target = directory / f"{_INTERNAL_PREFIX}-probe-{uuid4().hex}"
+    target = directory / f"{_PROBE}{uuid4().hex}"
     try:
-        with NamedTemporaryFile(
-            dir=directory, prefix=f"{_INTERNAL_PREFIX}-probe-", delete=False
-        ) as file:
+        with NamedTemporaryFile(dir=directory, prefix=_PROBE, delete=False) as file:
             source = Path(file.name)
         try:
             if replacement:
@@ -334,6 +341,24 @@ def recover(directory: Path) -> None:
         raise StorageError(f"Cannot recover renumbering in {directory}: {error}") from error
 
 
+def remove_abandoned(directory: Path, modified_before: float) -> None:
+    """Remove old staged and probe files that a stopped process left in a locked folder."""
+    try:
+        paths = [path for path in directory.iterdir() if path.name.startswith(_TEMPORARY)]
+    except OSError as error:
+        log.warning("cannot list temporary files", directory=str(directory), error=str(error))
+        return
+    for path in paths:
+        try:
+            info = path.lstat()
+            if stat.S_ISREG(info.st_mode) and info.st_mtime < modified_before:
+                path.unlink()
+        except FileNotFoundError:
+            continue
+        except OSError as error:
+            log.warning("cannot remove temporary file", path=str(path), error=str(error))
+
+
 def apply_renames(directory: Path, moves: dict[Path, Path]) -> None:
     """Publish a recoverable, no-clobber rename transaction while the folder is locked."""
     if not moves:
@@ -378,8 +403,10 @@ def _prepare_folder(directory: Path, root: Path) -> None:
 class FileLibraryStore:
     """Store staged audio and recoverable transactions on the local filesystem."""
 
-    def __init__(self, read: IdentityReader) -> None:
+    def __init__(self, read: IdentityReader, *, now: Callable[[], float] = time.time) -> None:
         self._read = read
+        self._now = now
+        self._swept: set[Path] = set()
         self._supported: set[tuple[Path, bool]] = set()
 
     @asynccontextmanager
@@ -443,8 +470,12 @@ class FileLibraryStore:
         return await asyncio.to_thread(numbering_pending, directory)
 
     async def recover(self, directory: Path) -> None:
-        """Recover interrupted work."""
+        """Recover interrupted work, and remove abandoned temporary files on the first call."""
         await run_file_mutation(recover, directory)
+        if directory not in self._swept:
+            self._swept.add(directory)
+            modified_before = self._now() - _TEMPORARY_MAX_AGE_SECONDS
+            await run_file_mutation(remove_abandoned, directory, modified_before)
 
     async def clear_numbering(self, directory: Path) -> None:
         """Clear completed numbering records."""

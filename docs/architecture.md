@@ -38,7 +38,11 @@ import-linter checks the layers (exhaustively per package), the third-party pack
 
 The download use case reads embedded ownership tags to identify files it can skip or replace. The runtime exposes those records through `history list` and uses request journals to replay a request through `retry`.
 
-The download pipeline uses `LibraryStore` to stage audio before updating existing files and recovers interrupted chronological numbering per folder. A storage failure in one output folder leaves other folders eligible to continue. Publishing to a new path uses an atomic operation that preserves any existing destination. On Linux and macOS, the file adapter can use a native rename with the same guarantee when the filesystem does not support hard links.
+The download pipeline uses `LibraryStore` to stage audio before updating existing files and recovers interrupted chronological numbering per folder. A storage failure in one output folder leaves other folders eligible to continue.
+
+Tracks of one folder download in parallel. The pipeline holds the folder lock only to choose the output file and, after the audio is fetched or converted, tagged, and verified, to publish it. Before publishing it checks again for a matching file, picks another name if the chosen one was taken, and fails if a file to replace or a local conversion source changed. Outputs with a sequence number are the exception: they are processed one at a time under the lock, because the number is part of the ownership tag. Jobs with the same planned path in one run wait for each other before taking a download slot, so a repeated track is fetched once. Staged files older than 24 hours are removed when a download next locks their folder.
+
+Publishing to a new path uses an atomic operation that preserves any existing destination. On Linux and macOS, the file adapter can use a native rename with the same guarantee when the filesystem does not support hard links.
 
 ## Errors and exit codes
 

@@ -1,10 +1,11 @@
 import asyncio
 from collections import Counter
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import UTC, date, datetime
 from pathlib import Path
 
+from uyerip.adapters.files import run_file_mutation
 from uyerip.adapters.library_store import FileLibraryStore
 from uyerip.services.download import DownloadPorts
 from uyerip.services.errors import (
@@ -263,7 +264,10 @@ class FakeStreams:
 
 
 class FakeFetcher:
-    """Writes the `.part` file, then waits on `gate` when set; never removes the file itself."""
+    """Writes the `.part` file, then waits on `gate` when set; never removes the file itself.
+
+    `overlapping` is set when `overlap` fetches run at once.
+    """
 
     def __init__(self) -> None:
         self.gate: asyncio.Event | None = None
@@ -272,13 +276,14 @@ class FakeFetcher:
         self.chunks = 1
         self.in_flight = 0
         self.max_in_flight = 0
+        self.overlap = 2
         self.overlapping = asyncio.Event()
         self.fetched: list[str] = []
 
     async def fetch(self, stream: StreamInfo, dest_part: Path, on_bytes: ByteProgress) -> None:
         self.in_flight += 1
         self.max_in_flight = max(self.max_in_flight, self.in_flight)
-        if self.in_flight > 1:
+        if self.in_flight >= self.overlap:
             self.overlapping.set()
         try:
             data = stream.urls[0].encode()
@@ -317,8 +322,11 @@ class FakeTagger:
         self.written: dict[tuple[str, str], TrackTags] = {}
         self.identities: dict[tuple[int, int, int], MediaIdentity] = {}
         self.errors: dict[str, BaseException] = {}
+        self.before_write: Callable[[], None] | None = None
 
     def write(self, path: Path, tags: TrackTags) -> None:
+        if self.before_write is not None:
+            self.before_write()
         assert path.is_file()
         if tags.job.track.id in self.errors:
             raise self.errors[tags.job.track.id]
@@ -345,6 +353,8 @@ class FakeTranscoder:
         self.verify_failures = 0
         self.invalid_paths: set[Path] = set()
         self.result: str | BaseException = "ok"
+        self.gate: asyncio.Event | None = None
+        self.converting = asyncio.Event()
         self.calls: list[tuple[str, str]] = []
 
     async def verify(self, path: Path, expected_duration: float | None = None) -> None:
@@ -361,6 +371,10 @@ class FakeTranscoder:
     async def convert(self, src: Path, dest_part: Path, options: ConversionOptions) -> None:
         self.calls.append((src.name, dest_part.name))
         await asyncio.sleep(0)
+        if self.gate is not None:
+            write_file(dest_part, b"half")
+            self.converting.set()
+            await self.gate.wait()
         if isinstance(self.result, BaseException):
             raise self.result
         if self.result == "fail":
@@ -455,4 +469,5 @@ class Harness:
             library=CountingLibraryStore(self.tagger.read_identity),
             save_cover=self.save_cover,
             spotify=self.spotify,
+            run_blocking=run_file_mutation,
         )

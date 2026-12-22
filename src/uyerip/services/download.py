@@ -1,7 +1,7 @@
 import asyncio
 import itertools
-from collections.abc import Callable
-from contextlib import AsyncExitStack
+from collections.abc import AsyncIterator, Callable
+from contextlib import AsyncExitStack, asynccontextmanager
 from dataclasses import dataclass, replace
 from datetime import date
 from pathlib import Path
@@ -106,7 +106,7 @@ class DownloadPorts:
     clock: Clock
     save_cover: Callable[[bytes, Path], None]
     library: LibraryStore
-    run_blocking: BlockingRunner = asyncio.to_thread
+    run_blocking: BlockingRunner
     spotify: SpotifyCatalog | None = None
 
 
@@ -173,6 +173,17 @@ def _codec(codec: str) -> str:
     return "aac" if name.startswith(("mp4a", "aac")) else name
 
 
+@dataclass(frozen=True, slots=True)
+class _Staging:
+    """Output chosen under the folder lock; `expected` is the file that it replaces."""
+
+    target: Target
+    tags: TrackTags
+    expected: numbering.FileIdentity | None = None
+    source: Path | None = None
+    source_identity: numbering.FileIdentity | None = None
+
+
 class _Run:
     def __init__(
         self, request: DownloadRequest, ports: DownloadPorts, sink: ProgressSink, root: Path
@@ -195,6 +206,7 @@ class _Run:
         self._blocked: dict[Path, BaseException] = {}
         self._local = LocalLibrary(ports.library, ports.transcoder, request.options, root)
         self._planning_lock = asyncio.Lock()
+        self._path_locks: dict[Path, asyncio.Lock] = {}
         self.moves: dict[Path, Path] = {}
 
     def outcomes(self) -> tuple[TrackOutcome, ...]:
@@ -247,6 +259,8 @@ class _Run:
                 targets = ()
             if any(target.numbered for target in targets):
                 numbered.append((index, job))
+            elif targets:
+                group.create_task(self._track_at(targets[0].path, index, job))
             else:
                 group.create_task(self._track(index, job))
 
@@ -276,6 +290,11 @@ class _Run:
                     error_kind=None,
                 )
         self._finish(index, outcome)
+
+    async def _track_at(self, path: Path, index: int, job: TrackJob) -> None:
+        # Taken before a download slot. The suffix is ignored because it depends on the quality.
+        async with self._path_locks.setdefault(path.with_suffix(""), asyncio.Lock()):
+            await self._track(index, job)
 
     async def _track(self, index: int, job: TrackJob) -> None:
         async with self._limit:
@@ -416,11 +435,8 @@ class _Run:
         await self._recover_targets(job, predicted)
         predicted = await self._planned_targets(job)
         if not self._options.force:
-            existing = await self._local.ready(job, predicted, planned, self._blocked)
-            if all(path is not None for path in existing):
-                return self._outcome(
-                    job, OutcomeStatus.SKIPPED, tuple(path for path in existing if path), planned
-                )
+            if existing := await self._existing(job, predicted, planned):
+                return existing
             local = await self._conversion_source(job)
             if local is not None:
                 source, stream = local
@@ -431,6 +447,16 @@ class _Run:
         stream = await self._stream(job)
         targets = await self._targets(job, stream.quality, stream.extension, _codec(stream.codec))
         return await self._deliver(job, stream, targets)
+
+    async def _existing(
+        self, job: TrackJob, targets: tuple[Target, ...], quality: Quality
+    ) -> TrackOutcome | None:
+        """Return a skipped outcome when every output is on disk."""
+        found = await self._local.ready(job, targets, quality, self._blocked)
+        paths = tuple(path for path in found if path is not None)
+        if len(paths) != len(targets):
+            return None
+        return self._outcome(job, OutcomeStatus.SKIPPED, paths, quality)
 
     async def _recover(self, directory: Path) -> None:
         try:
@@ -559,6 +585,15 @@ class _Run:
         *,
         source: Path | None = None,
     ) -> TrackOutcome:
+        if not self._options.force:
+            await self._recover_targets(job, targets)
+            if existing := await self._existing(job, targets, stream.quality):
+                return existing
+        return await self._write_missing(job, stream, targets, source)
+
+    async def _write_missing(
+        self, job: TrackJob, stream: StreamInfo, targets: tuple[Target, ...], source: Path | None
+    ) -> TrackOutcome:
         flags = self._options.metadata
         cover, warnings = await self._embedded_cover(job)
         tags = TrackTags(
@@ -604,6 +639,28 @@ class _Run:
     async def _process_target(
         self, target: Target, tags: TrackTags, source: Path | None
     ) -> tuple[Path, bool]:
+        async with self._locked(target, source):
+            staging = await self._stage(target, tags, source)
+            if isinstance(staging, Path):
+                return staging, False
+            if staging.target.numbered:
+                return await self._store_numbered(staging), True
+
+        part = self._temporary(staging.target.path)
+        try:
+            await self._fill(staging, part)
+            async with self._locked(target, staging.source):
+                located = await self._relocate(staging)
+                if isinstance(located, Path):
+                    return located, False
+                await self._publish(part, located.path, staging.expected)
+        finally:
+            await self._ports.library.remove(part)
+        return located.path, True
+
+    @asynccontextmanager
+    async def _locked(self, target: Target, source: Path | None) -> AsyncIterator[None]:
+        """Lock the folders of the output and its conversion source, and recover the first."""
         directory = await self._ports.library.resolve_path(target.path.parent)
         if directory in self._blocked:
             raise StorageError(str(self._blocked[directory]))
@@ -614,22 +671,37 @@ class _Run:
             for folder in sorted(folders):
                 await stack.enter_async_context(self._ports.library.lock_folder(folder, self._root))
             await self._recover(directory)
-            job, stream = tags.job, tags.stream
-            targets = await self._targets(
-                job, stream.quality, stream.extension, _codec(stream.codec)
-            )
-            target = next(item for item in targets if item.role == target.role)
-            if not self._options.force:
-                [ready] = await self._local.ready(job, (target,), stream.quality, self._blocked)
-                if ready is not None:
-                    return ready, False
-            if not stream.urls and target.role == MediaRole.ORIGINAL:
-                raise MediaError(f"Local conversion source changed: {source}")
-            return await self._store(target, tags, source), True
+            yield
 
-    async def _store(self, target: Target, tags: TrackTags, source: Path | None) -> Path:
+    async def _stage(self, target: Target, tags: TrackTags, source: Path | None) -> Path | _Staging:
+        """Return the existing output, or choose the file to write; the folder is locked."""
         job, stream = tags.job, tags.stream
-        located, owned = await self._locate(target, job, stream.quality)
+        targets = await self._targets(job, stream.quality, stream.extension, _codec(stream.codec))
+        target = next(item for item in targets if item.role == target.role)
+        if not self._options.force:
+            [ready] = await self._local.ready(job, (target,), stream.quality, self._blocked)
+            if ready is not None:
+                return ready
+        if not stream.urls and target.role == MediaRole.ORIGINAL:
+            raise MediaError(f"Local conversion source changed: {source}")
+
+        located, expected = await self._choose(target, job, stream.quality)
+        await self._ports.library.ensure_publish_supported(
+            located.path.parent, replacement=expected is not None
+        )
+        tags = replace(
+            tags, identity=await self._media_identity(job, located, stream.quality, stream)
+        )
+        if located.role == MediaRole.ORIGINAL:
+            return _Staging(located, tags, expected)
+        source, source_identity = await self._conversion_input(job, stream, source)
+        return _Staging(located, tags, expected, source, source_identity)
+
+    async def _choose(
+        self, target: Target, job: TrackJob, quality: Quality
+    ) -> tuple[Target, numbering.FileIdentity | None]:
+        """Choose a free name, or a file to replace and its fingerprint."""
+        located, owned = await self._locate(target, job, quality)
         if owned and not self._options.force:
             located = await self._available(located, first=2)
             owned = False
@@ -645,22 +717,69 @@ class _Run:
                 or await self._ports.library.file_identity(located.path) != expected
             ):
                 raise StorageError(f"Replacement target changed: {located.path}")
-        await self._ports.library.ensure_publish_supported(located.path.parent, replacement=owned)
-        tags = replace(
-            tags, identity=await self._media_identity(job, located, stream.quality, stream)
-        )
+        return located, expected
+
+    async def _conversion_input(
+        self, job: TrackJob, stream: StreamInfo, source: Path | None
+    ) -> tuple[Path | None, numbering.FileIdentity | None]:
+        """Return the local file to convert and its fingerprint; None means to fetch the audio."""
+        if source is None and not self._options.force:
+            original = await self._target(
+                job, stream.quality, (stream.extension, _codec(stream.codec))
+            )
+            [source] = await self._local.ready(job, (original,), stream.quality, self._blocked)
+        if source is None:
+            return None, None
+        identity = await self._ports.library.file_identity(source)
+        if identity is None:
+            raise MediaError(f"Local conversion source changed: {source}")
+        return source, identity
+
+    async def _fill(self, staging: _Staging, part: Path) -> None:
+        if staging.target.role == MediaRole.ORIGINAL:
+            await self._fetch(staging.tags.job, staging.tags.stream, part, staging.tags)
+        else:
+            await self._convert_part(staging.tags, part, staging.source)
+
+    async def _relocate(self, staging: _Staging) -> Path | Target:
+        """Check the chosen output again after the folder was unlocked.
+
+        The ownership tag holds the nominal name, so another free name keeps it valid.
+        """
+        target, job, stream = staging.target, staging.tags.job, staging.tags.stream
+        if staging.expected is None:
+            nominal = replace(target, path=target.path.with_name(target.nominal))
+
+            # Also with `force`: a matching file here was published during this download.
+            [ready] = await self._local.ready(job, (nominal,), stream.quality, self._blocked)
+
+            if ready is not None:
+                return ready
+        if (
+            staging.source is not None
+            and await self._ports.library.file_identity(staging.source) != staging.source_identity
+        ):
+            raise MediaError(f"Local conversion source changed: {staging.source}")
+        if staging.expected is not None:
+            return target
+        taken = await self._local.folder_entries(target.path.parent)
+        if target.path.name.casefold() in taken:
+            return await self._available(target, first=2)
+        return target
+
+    async def _store_numbered(self, staging: _Staging) -> Path:
+        """Write a numbered output without releasing the lock, because its tag holds the number."""
+        located, job = staging.target, staging.tags.job
+        owned = staging.expected is not None
         part = self._temporary(located.path)
         try:
-            if located.role == MediaRole.ORIGINAL:
-                await self._fetch(job, stream, part, tags)
-            else:
-                await self._convert_part(tags, part, source)
+            await self._fill(staging, part)
             if self._uses_chronology(job, located) and not owned:
                 await self._ports.library.mark_numbering(located.path, part)
-            await self._publish(part, located.path, expected)
+            await self._publish(part, located.path, staging.expected)
         finally:
             await self._ports.library.remove(part)
-        if located.numbered and job.album.type is AlbumType.SINGLE and not owned:
+        if job.album.type is AlbumType.SINGLE and not owned:
             self._numbered.setdefault(located.path.parent, job.source or job.ref)
         return located.path
 
@@ -678,11 +797,6 @@ class _Run:
         conversion = self._options.conversion
         if conversion is None:
             raise MediaError("No conversion profile for the output")
-        if source is None and not self._options.force:
-            original = await self._target(
-                job, stream.quality, (stream.extension, _codec(stream.codec))
-            )
-            [source] = await self._local.ready(job, (original,), stream.quality, self._blocked)
         temporary = None
         try:
             if source is None:

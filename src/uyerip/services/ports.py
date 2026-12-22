@@ -37,7 +37,10 @@ type ByteProgress = Callable[[int, int | None], None]
 
 
 class BlockingRunner(Protocol):
-    """Run a blocking call off the event loop, such as `asyncio.to_thread`."""
+    """Run a blocking call off the event loop.
+
+    A cancelled caller must wait for the call to end, so that it can remove files the call writes.
+    """
 
     def __call__[**P, R](
         self, func: Callable[P, R], /, *args: P.args, **kwargs: P.kwargs
@@ -326,7 +329,7 @@ class LibraryStore(Protocol):
         ...
 
     async def recover(self, directory: Path) -> None:
-        """Recover interrupted work."""
+        """Recover interrupted work and remove abandoned temporary files."""
         ...
 
     async def clear_numbering(self, directory: Path) -> None:

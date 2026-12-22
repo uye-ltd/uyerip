@@ -319,3 +319,70 @@ async def test_walk_files_hides_internal_names(tmp_path: Path) -> None:
     store = library_store.FileLibraryStore(lambda path: None)
 
     assert await store.walk_files(tmp_path) == (tmp_path / "a.flac",)
+
+
+async def test_recover_removes_abandoned_temporary_files_once(tmp_path: Path) -> None:
+    now = 1_000_000.0
+    day = 24 * 60 * 60
+
+    def leave(name: str, age: float) -> Path:
+        path = tmp_path / name
+        path.touch()
+        os.utime(path, (now - age, now - age))
+        return path
+
+    abandoned = [leave(".uyerip-part-old.flac", day + 1), leave(".uyerip-probe-old", day + 1)]
+    kept = [
+        leave(".uyerip-part-fresh.flac", day - 1),
+        leave(".uyerip-probe-fresh", day - 1),
+        leave(".uyerip-backup-old", day * 9),
+        leave(".uyerip-move-old", day * 9),
+        leave("part.flac", day * 9),
+    ]
+    link = tmp_path / ".uyerip-part-link.flac"
+    link.symlink_to(kept[-1])
+    os.utime(link, (0, 0), follow_symlinks=False)
+    folder = tmp_path / ".uyerip-part-folder"
+    folder.mkdir()
+    os.utime(folder, (0, 0))
+    store = library_store.FileLibraryStore(lambda path: None, now=lambda: now)
+
+    await store.recover(tmp_path)
+
+    assert not any(path.exists() for path in abandoned)
+    assert set(os.listdir(tmp_path)) == {path.name for path in (*kept, link, folder)}
+
+    late = leave(".uyerip-part-late.flac", day + 1)
+    await store.recover(tmp_path)
+    assert late.exists()
+
+    await library_store.FileLibraryStore(lambda path: None, now=lambda: now).recover(tmp_path)
+    assert not late.exists()
+
+
+async def test_recover_ignores_failures_to_remove_temporary_files(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    names = ("denied", "gone", "removable")
+    denied, gone, removable = (tmp_path / f".uyerip-part-{name}.flac" for name in names)
+    for path in (denied, gone, removable):
+        path.touch()
+        os.utime(path, (0, 0))
+    unlink = Path.unlink
+
+    def fail(path: Path, missing_ok: bool = False) -> None:
+        if path == denied:
+            raise PermissionError("denied")
+        unlink(path, missing_ok)
+        if path == gone:
+            raise FileNotFoundError("removed by another process")
+
+    monkeypatch.setattr(Path, "unlink", fail)
+
+    await library_store.FileLibraryStore(lambda path: None).recover(tmp_path)
+
+    assert os.listdir(tmp_path) == [denied.name]
+
+
+async def test_recover_ignores_a_folder_that_cannot_be_listed(tmp_path: Path) -> None:
+    await library_store.FileLibraryStore(lambda path: None).recover(tmp_path / "missing")
