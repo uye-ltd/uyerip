@@ -188,6 +188,62 @@ async def test_import_desktop_completes_and_stores_the_session(
         assert runtime.store.load() == session
 
 
+def load_expired_desktop_session(*, now: Callable[[], datetime]) -> TidalSession:
+    return TidalSession(
+        access_token="expired-access",
+        refresh_token="desktop-refresh",
+        expires_at=now() - timedelta(hours=1),
+        user_id="1001",
+        country_code="XX",
+        client_id="desktop-client",
+    )
+
+
+async def test_import_desktop_refreshes_an_expired_session_first(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(
+        "uyerip.runtime.runtime.import_desktop_session", load_expired_desktop_session
+    )
+    paths: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        paths.append(request.url.path)
+        if request.url.path.endswith("/token"):
+            return httpx.Response(200, json=fixture("token"))
+        if request.headers["Authorization"] == "Bearer expired-access":
+            return httpx.Response(401)
+        return httpx.Response(200, json=fixture("session"))
+
+    async with runtime_with(settings_in(tmp_path), handler) as runtime:
+        session = await runtime.import_desktop()
+
+        assert [path.rsplit("/", 1)[-1] for path in paths] == ["token", "sessions"]
+        assert session.access_token == fixture("token")["access_token"]
+        assert session.client_id == "desktop-client"
+        assert runtime.store.load() == session
+
+
+async def test_import_desktop_keeps_the_stored_session_when_refresh_fails(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(
+        "uyerip.runtime.runtime.import_desktop_session", load_expired_desktop_session
+    )
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        assert request.url.path.endswith("/token")
+        return httpx.Response(400, json={"status": 400})
+
+    async with runtime_with(settings_in(tmp_path), handler) as runtime:
+        runtime.store.save(SESSION)
+
+        with pytest.raises(AuthRequiredError, match="refused the refresh token"):
+            await runtime.import_desktop()
+
+        assert runtime.store.load() == SESSION
+
+
 async def test_search_uses_the_stored_session(tmp_path: Path) -> None:
     seen: list[httpx.Request] = []
 

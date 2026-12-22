@@ -27,7 +27,7 @@ from uyerip.adapters.tidal.catalog import TidalCatalog
 from uyerip.adapters.tidal.desktop import import_desktop_session
 from uyerip.adapters.tidal.http import OPEN_API_URL, TidalApi, TidalHttp, build_client
 from uyerip.adapters.tidal.limiter import TokenBucket
-from uyerip.adapters.tidal.session import TidalSessionManager
+from uyerip.adapters.tidal.session import REFRESH_MARGIN, TidalSessionManager
 from uyerip.adapters.tidal.streams import TidalStreams
 from uyerip.adapters.transfer import RetryPolicy
 from uyerip.config import Settings
@@ -188,8 +188,10 @@ class Runtime:
         """Import and store the session of the Tidal Desktop app."""
         return await auth.import_desktop(
             lambda: asyncio.to_thread(import_desktop_session, now=self.clock.now),
-            self._tidal_stack().auth.complete_session,
+            self._tidal_stack().auth,
             self.store.save_locked,
+            self.clock,
+            margin=REFRESH_MARGIN,
         )
 
     async def auth_status(self) -> AuthStatus:

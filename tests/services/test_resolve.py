@@ -388,3 +388,17 @@ async def test_playlist_requests_start_together(catalog: FakeCatalog) -> None:
     catalog.gate.set()
     [item] = await task
     assert len(item.jobs) == 3
+
+
+@pytest.mark.parametrize("titles", [["+", "\u00d7", "\u00f7", "="], ["+", "-"]])
+def test_dedupe_keeps_albums_titled_with_symbols_only(titles: list[str]) -> None:
+    albums = [make_album(str(number), title) for number, title in enumerate(titles)]
+
+    assert dedupe_albums(albums) == albums
+
+
+def test_dedupe_merges_equal_symbol_titles() -> None:
+    old = replace(make_album("1", "+"), release_date=date(2001, 1, 1))
+    new = replace(make_album("2", " \uff0b "), release_date=date(2011, 1, 1))
+
+    assert dedupe_albums([old, new]) == [new]

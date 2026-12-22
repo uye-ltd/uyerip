@@ -194,6 +194,16 @@ class AuthGateway(Protocol):
         """Return a session with a new access token; raises `AuthRequiredError` when refused."""
 
 
+class SessionRenewal(Protocol):
+    """Token refresh and identity lookup for a Tidal session obtained elsewhere."""
+
+    async def refresh(self, session: TidalSession) -> TidalSession:
+        """Return a session with a new access token; raises `AuthRequiredError` when refused."""
+
+    async def complete_session(self, session: TidalSession) -> TidalSession:
+        """Fill the user ID and country code, checking the access token."""
+
+
 class SpotifyAuthGateway(Protocol):
     """Spotify authorization code flow with PKCE and token refresh."""
 

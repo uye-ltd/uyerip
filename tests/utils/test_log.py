@@ -1,6 +1,8 @@
+import io
 import json
 import logging
 import logging.handlers
+import sys
 from pathlib import Path
 
 import httpx
@@ -270,3 +272,15 @@ async def test_request_urls_stay_out_of_logs_even_when_verbose(
     assert "signed-secret" not in capsys.readouterr().err
     assert "signed-secret" not in (tmp_path / "uyerip.log").read_text()
     assert logging.getLogger("httpcore").level == logging.WARNING
+
+
+def test_console_handler_writes_to_the_current_stderr(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, clean_root_logger: logging.Logger
+) -> None:
+    setup_logging(LogSettings(dir=tmp_path))
+    replacement = io.StringIO()
+    monkeypatch.setattr(sys, "stderr", replacement)
+
+    clean_root_logger.warning("redirected")
+
+    assert "redirected" in replacement.getvalue()

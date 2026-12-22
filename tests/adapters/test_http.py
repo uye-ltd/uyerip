@@ -50,3 +50,29 @@ async def test_long_retry_after_fails_at_once() -> None:
             await http.request("GET", "https://api.spotify.com/v1/x")
 
     assert len(requests) == 1
+
+
+async def no_sleep(seconds: float) -> None:
+    return None
+
+
+@pytest.mark.parametrize(
+    ("failure", "attempts"),
+    [(httpx.DecodingError("bad gzip"), 3), (httpx.TooManyRedirects("redirect loop"), 1)],
+)
+async def test_request_errors_raise_the_service_error(
+    failure: httpx.RequestError, attempts: int
+) -> None:
+    requests: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        requests.append(request)
+        raise failure
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+        policy = RetryPolicy(max_retries=2, sleep=no_sleep)
+        http = RetryingHttp(client, service="Spotify", error=SpotifyApiError, retry=policy)
+        with pytest.raises(SpotifyApiError, match="Network error from Spotify"):
+            await http.request("GET", "https://api.spotify.com/v1/x")
+
+    assert len(requests) == attempts

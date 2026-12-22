@@ -1,4 +1,5 @@
 import dataclasses
+import traceback
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from typing import Any
@@ -227,3 +228,18 @@ async def test_complete_session(make_http: MakeHttp, load_fixture: Load) -> None
         await auth.complete_session(partial)
     with pytest.raises(TidalApiError, match="Bad session"):
         await auth.complete_session(partial)
+
+
+async def test_malformed_token_response_keeps_tokens_out_of_the_traceback(
+    make_http: MakeHttp,
+) -> None:
+    body = {"access_token": "secret-access", "refresh_token": "secret-refresh"}
+    handler, _ = queue(httpx.Response(200, json=body))
+    auth = TidalAuth(make_http(handler), now=lambda: NOW)
+
+    with pytest.raises(TidalApiError, match="token refresh") as error:
+        await auth.refresh(SESSION)
+
+    text = "".join(traceback.format_exception(error.value))
+    assert "expires_in" in text
+    assert "secret-" not in text

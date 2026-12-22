@@ -40,7 +40,8 @@ _WORD: Final = re.compile(r"[A-Z][a-z]+")
 class TidalModel(BaseModel):
     """Base of Tidal response models: unknown fields are ignored."""
 
-    model_config = ConfigDict(extra="ignore", frozen=True)
+    # Responses can hold tokens, so validation errors must not quote them.
+    model_config = ConfigDict(extra="ignore", frozen=True, hide_input_in_errors=True)
 
 
 class ApiErrorEntry(TidalModel):

@@ -66,8 +66,10 @@ async def retry_transient[T](
     while True:
         try:
             return await operation()
-        except (httpx.TransportError, TransientError) as error:
-            if attempt >= policy.max_retries:
+        except (httpx.RequestError, TransientError) as error:
+            # A redirect loop fails the same way every time.
+            permanent = isinstance(error, httpx.TooManyRedirects)
+            if permanent or attempt >= policy.max_retries:
                 raise TidalApiError(
                     f"{what} failed after {attempt + 1} attempts: {error!r}"
                 ) from error

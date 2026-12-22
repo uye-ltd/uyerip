@@ -22,6 +22,16 @@ class _AppFileHandler(logging.handlers.RotatingFileHandler):
 class _AppConsoleHandler(logging.StreamHandler[TextIO]):
     """Mark console handlers for replacement when logging is reconfigured."""
 
+    # Rich swaps sys.stderr while progress bars are live, so look it up on each write.
+    @property
+    def stream(self) -> TextIO:
+        """Return the current stderr."""
+        return sys.stderr
+
+    @stream.setter
+    def stream(self, value: TextIO) -> None:
+        """Ignore the stream assigned by `StreamHandler`."""
+
 
 class _AppNullHandler(logging.NullHandler):
     """Keep logging.lastResort from printing to stderr when the console is disabled."""
@@ -41,7 +51,7 @@ def _prepare_handlers(
     handlers: list[logging.Handler] = []
     try:
         if console:
-            sh = _AppConsoleHandler(sys.stderr)
+            sh = _AppConsoleHandler()
             sh.setLevel(config.console_level)
             sh.setFormatter(console_formatter)
             sh.addFilter(_console_record)

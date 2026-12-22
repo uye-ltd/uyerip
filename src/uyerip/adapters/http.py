@@ -65,8 +65,10 @@ class RetryingHttp:
                 response = await self.client.request(
                     method, url, params=params, data=data, headers=headers
                 )
-            except httpx.TransportError as error:
-                if attempt >= self._retry.max_retries:
+            except httpx.RequestError as error:
+                # A redirect loop fails the same way every time.
+                permanent = isinstance(error, httpx.TooManyRedirects)
+                if permanent or attempt >= self._retry.max_retries:
                     raise self._error(f"Network error from {self._service}: {error!r}") from error
                 delay = self._retry.delay(attempt)
                 log.warning(

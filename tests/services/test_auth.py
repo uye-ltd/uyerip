@@ -49,6 +49,21 @@ class MemoryStore:
         return self.clear()
 
 
+class Renewal:
+    def __init__(self, refreshed: TidalSession | None = None) -> None:
+        self.refreshed = refreshed
+        self.calls: list[tuple[str, TidalSession]] = []
+
+    async def refresh(self, session: TidalSession) -> TidalSession:
+        self.calls.append(("refresh", session))
+        assert self.refreshed is not None, "a valid session must not be refreshed"
+        return self.refreshed
+
+    async def complete_session(self, session: TidalSession) -> TidalSession:
+        self.calls.append(("complete", session))
+        return SESSION
+
+
 class PollingAuth:
     def __init__(self, pending: int) -> None:
         self.pending = pending
@@ -96,16 +111,35 @@ async def test_login_cancelled() -> None:
 
 async def test_import_desktop_completes_and_saves() -> None:
     store = MemoryStore()
-    partial = TidalSession("desktop", None, NOW, "", "")
+    renewal = Renewal()
+    partial = TidalSession("desktop", None, NOW + timedelta(hours=1), "", "")
 
     async def load() -> TidalSession:
         return partial
 
-    async def complete(session: TidalSession) -> TidalSession:
-        assert session is partial
-        return SESSION
+    imported = await import_desktop(
+        load, renewal, store.save_locked, FakeClock(), margin=timedelta(minutes=10)
+    )
 
-    assert await import_desktop(load, complete, store.save_locked) == SESSION
+    assert renewal.calls == [("complete", partial)]
+    assert (imported, store.session) == (SESSION, SESSION)
+
+
+@pytest.mark.parametrize("lifetime", [timedelta(hours=-1), timedelta(minutes=5)])
+async def test_import_desktop_refreshes_an_expiring_session(lifetime: timedelta) -> None:
+    store = MemoryStore()
+    stale = TidalSession("stale", "desktop-refresh", NOW + lifetime, "42", "")
+    fresh = replace(stale, access_token="fresh", expires_at=NOW + timedelta(hours=1))
+    renewal = Renewal(fresh)
+
+    async def load() -> TidalSession:
+        return stale
+
+    await import_desktop(
+        load, renewal, store.save_locked, FakeClock(), margin=timedelta(minutes=10)
+    )
+
+    assert renewal.calls == [("refresh", stale), ("complete", fresh)]
     assert store.session == SESSION
 
 

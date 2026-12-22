@@ -1,4 +1,5 @@
 import asyncio
+import unicodedata
 from collections.abc import AsyncIterator, Callable, Coroutine, Iterable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from itertools import batched
@@ -85,7 +86,10 @@ def dedupe_albums(albums: Iterable[Album]) -> list[Album]:
     """Keep one album per normalized title: best quality, then most tracks, then newest."""
     best: dict[str, Album] = {}
     for album in albums:
-        key = title_key(album.title)
+        # A title of symbols only has an empty key; the raw form cannot equal a non-empty one.
+        key = (
+            title_key(album.title) or unicodedata.normalize("NFKC", album.title).casefold().strip()
+        )
         current = best.get(key)
         if current is None or _album_rank(album) > _album_rank(current):
             best[key] = album

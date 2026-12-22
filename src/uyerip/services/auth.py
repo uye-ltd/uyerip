@@ -1,7 +1,7 @@
 import asyncio
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timedelta
 
 from uyerip.services.concurrency import until_cancelled
 from uyerip.services.errors import AuthRequiredError
@@ -11,11 +11,10 @@ from uyerip.services.ports import (
     CancelToken,
     Clock,
     LoginListener,
+    SessionRenewal,
     SessionStore,
     SpotifyAuthGateway,
 )
-
-type SessionCompleter = Callable[[TidalSession], Awaitable[TidalSession]]
 
 
 @dataclass(frozen=True, slots=True)
@@ -68,11 +67,20 @@ async def wait_for_login(
 
 async def import_desktop(
     load: Callable[[], Awaitable[TidalSession]],
-    complete: SessionCompleter,
+    renewal: SessionRenewal,
     save: Callable[[TidalSession], Awaitable[None]],
+    clock: Clock,
+    *,
+    margin: timedelta,
 ) -> TidalSession:
-    """Import a session from the Tidal Desktop app, complete it, and store it."""
-    session = await complete(await load())
+    """Import a session from the Tidal Desktop app, complete it, and store it.
+
+    A session that expires within `margin` and has a refresh token is refreshed first.
+    """
+    session = await load()
+    if session.refresh_token and session.expires_within(clock.now(), margin):
+        session = await renewal.refresh(session)
+    session = await renewal.complete_session(session)
     await save(session)
     return session
 
