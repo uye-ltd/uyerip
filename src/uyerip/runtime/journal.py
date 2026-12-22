@@ -11,7 +11,7 @@ from uyerip.config.settings import LogSettings
 from uyerip.runtime.control import new_request_id
 from uyerip.services.errors import InvalidInputError, JournalError, ServiceError, StorageError
 from uyerip.services.jobs import DownloadRequest, ProgressEvent, RunFinished, TrackFinished
-from uyerip.services.models import OutcomeStatus
+from uyerip.services.models import SKIP_ALREADY_DOWNLOADED, OutcomeStatus
 from uyerip.services.ports import ProgressSink
 
 _ERROR_SUMMARIES: Final = {
@@ -73,7 +73,9 @@ class JournalSink:
         """Save safe outcome fields and forward the progress event."""
         match event:
             case TrackFinished(outcome=outcome):
-                reason = "already downloaded" if outcome.reason == "already downloaded" else None
+                reason = (
+                    SKIP_ALREADY_DOWNLOADED if outcome.reason == SKIP_ALREADY_DOWNLOADED else None
+                )
                 error_kind = None
                 if outcome.status is OutcomeStatus.FAILED:
                     error_kind, reason = _safe_error(outcome.error_kind, "Track download failed")

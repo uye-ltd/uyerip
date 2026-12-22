@@ -16,6 +16,7 @@ from uuid import uuid4
 from uyerip.adapters.files import file_lock, remove_file, run_file_mutation
 from uyerip.services.errors import StorageError
 from uyerip.services.models import MediaIdentity
+from uyerip.services.naming import TEMPORARY_PREFIX
 from uyerip.services.numbering import FileIdentity, IdentityReader
 from uyerip.utils.log import get_logger
 
@@ -27,7 +28,7 @@ _NUMBERING: Final = f"{_INTERNAL_PREFIX}-number-"
 _PROBE: Final = f"{_INTERNAL_PREFIX}-probe-"
 
 # The download use case names its staged files; journals never refer to files with these prefixes.
-_TEMPORARY: Final = (f"{_INTERNAL_PREFIX}-part-", _PROBE)
+_TEMPORARY: Final = (TEMPORARY_PREFIX, _PROBE)
 
 _TEMPORARY_MAX_AGE_SECONDS: Final = 24 * 60 * 60
 _RENAME_EXCL: Final = 4

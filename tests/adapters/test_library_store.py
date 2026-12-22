@@ -1,7 +1,11 @@
+import ctypes
 import errno
 import json
 import os
+from collections.abc import Callable
 from pathlib import Path
+from types import SimpleNamespace
+from typing import cast
 
 import pytest
 
@@ -18,6 +22,7 @@ from uyerip.adapters.library_store import (
     recovery_pending,
 )
 from uyerip.services.errors import StorageError
+from uyerip.services.numbering import FileIdentity
 
 
 def test_recover_interrupted_publish_preserves_occupied_target(tmp_path: Path) -> None:
@@ -386,3 +391,175 @@ async def test_recover_ignores_failures_to_remove_temporary_files(
 
 async def test_recover_ignores_a_folder_that_cannot_be_listed(tmp_path: Path) -> None:
     await library_store.FileLibraryStore(lambda path: None).recover(tmp_path / "missing")
+
+
+def _fake_platform(
+    monkeypatch: pytest.MonkeyPatch, platform: str, **functions: Callable[..., int]
+) -> None:
+    monkeypatch.setattr(library_store, "sys", SimpleNamespace(platform=platform))
+    monkeypatch.setattr(library_store, "_libc", SimpleNamespace(**functions))
+
+
+def _replaceable(tmp_path: Path) -> tuple[Path, Path, FileIdentity]:
+    part = tmp_path / ".part.flac"
+    target = tmp_path / "01. Song.flac"
+    part.write_text("new")
+    target.write_text("original")
+    expected = file_identity(target)
+    assert expected is not None
+    return part, target, expected
+
+
+@pytest.mark.parametrize(
+    ("platform", "function"), [("linux", "renameat2"), ("darwin", "renamex_np")]
+)
+def test_publish_replaces_through_platform_exclusive_rename(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, platform: str, function: str
+) -> None:
+    flags: list[int] = []
+
+    def rename(*args: object) -> int:
+        source, target = (Path(os.fsdecode(arg)) for arg in args if isinstance(arg, bytes))
+        flags.append(cast(int, args[-1]))
+        if target.exists():
+            ctypes.set_errno(errno.EEXIST)
+            return -1
+        os.rename(source, target)
+        return 0
+
+    part, target, expected = _replaceable(tmp_path)
+    _fake_platform(monkeypatch, platform, **{function: rename})
+
+    publish(part, target, expected)
+
+    assert target.read_text() == "new"
+    assert list(tmp_path.iterdir()) == [target]
+    assert flags == [1 if platform == "linux" else 4]
+
+
+@pytest.mark.parametrize(
+    ("platform", "functions", "code"),
+    [
+        ("linux", {"renameat2": errno.EINVAL}, errno.EINVAL),
+        ("darwin", {"renamex_np": errno.EACCES}, errno.EACCES),
+        ("linux", {}, errno.ENOTSUP),
+        ("win32", {}, errno.ENOTSUP),
+    ],
+)
+def test_publish_keeps_both_files_when_exclusive_rename_fails(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    platform: str,
+    functions: dict[str, int],
+    code: int,
+) -> None:
+    def failing(result: int) -> Callable[..., int]:
+        def rename(*args: object) -> int:
+            ctypes.set_errno(result)
+            return -1
+
+        return rename
+
+    part, target, expected = _replaceable(tmp_path)
+    _fake_platform(
+        monkeypatch, platform, **{name: failing(result) for name, result in functions.items()}
+    )
+
+    with pytest.raises(StorageError, match="Cannot publish") as raised:
+        publish(part, target, expected)
+
+    assert isinstance(raised.value.__cause__, OSError)
+    assert raised.value.__cause__.errno == code
+    assert target.read_text() == "original"
+    assert part.read_text() == "new"
+    assert sorted(tmp_path.iterdir()) == [part, target]
+
+
+def test_failed_publication_probe_leaves_only_user_files(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    song = tmp_path / "01. Song.flac"
+    song.write_text("original")
+    _fake_platform(monkeypatch, "linux")
+
+    with pytest.raises(StorageError, match="Cannot publish files in"):
+        ensure_publish_supported(tmp_path, replacement=True)
+
+    assert list(tmp_path.iterdir()) == [song]
+    assert song.read_text() == "original"
+
+
+@pytest.mark.parametrize("contents", ["original", None])
+def test_recover_drops_replacement_journal_without_backup(
+    tmp_path: Path, contents: str | None
+) -> None:
+    target = tmp_path / "01. Song.flac"
+    if contents is not None:
+        target.write_text(contents)
+    identity = [0, 0, 0, 0, 0]
+    journal = tmp_path / ".uyerip-replace.json"
+    journal.write_text(
+        json.dumps(
+            {
+                "target": target.name,
+                "backup": ".uyerip-backup-gone",
+                "old": identity,
+                "new": identity,
+            }
+        )
+    )
+
+    recover(tmp_path)
+
+    assert not journal.exists()
+    assert list(tmp_path.iterdir()) == ([] if contents is None else [target])
+    assert contents is None or target.read_text() == contents
+
+
+def test_publish_restores_target_changed_during_replacement(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    part, target, expected = _replaceable(tmp_path)
+    real_rename = library_store._exclusive_rename
+
+    def rename_after_edit(source: Path, destination: Path) -> None:
+        # Another process edits the target after it was checked.
+        if source == target:
+            target.write_text("edited by someone else")
+        real_rename(source, destination)
+
+    monkeypatch.setattr(library_store, "_exclusive_rename", rename_after_edit)
+
+    with pytest.raises(StorageError, match="Replacement target changed"):
+        publish(part, target, expected)
+
+    assert target.read_text() == "edited by someone else"
+    assert part.read_text() == "new"
+    assert sorted(tmp_path.iterdir()) == [part, target]
+
+
+def test_recover_finishes_a_move_whose_source_is_already_removed(tmp_path: Path) -> None:
+    new = tmp_path / "02. Song.flac"
+    new.write_text("original")
+    journal = tmp_path / ".uyerip-renumber.json"
+    move = ["01. Song.flac", ".uyerip-move-song", new.name, new.stat().st_ino]
+    journal.write_text(json.dumps({"phase": "publish", "moves": [move]}))
+
+    recover(tmp_path)
+
+    assert new.read_text() == "original"
+    assert list(tmp_path.iterdir()) == [new]
+
+
+async def test_lock_folder_refuses_a_directory_that_escapes_the_root(tmp_path: Path) -> None:
+    root, outside = tmp_path / "root", tmp_path / "outside"
+    root.mkdir()
+    outside.mkdir()
+    (root / "link").symlink_to(outside, target_is_directory=True)
+    store = library_store.FileLibraryStore(lambda path: None)
+
+    with pytest.raises(StorageError, match="escapes download root"):
+        async with store.lock_folder(root / "link" / "Album", root):
+            pass
+
+    assert list(outside.iterdir()) == []

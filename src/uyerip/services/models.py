@@ -12,6 +12,9 @@ from uyerip.services.errors import InvalidInputError
 TIDAL_BROWSE_URL: Final = "https://tidal.com/browse"
 SPOTIFY_URL: Final = "https://open.spotify.com"
 
+# Also written to download journals.
+SKIP_ALREADY_DOWNLOADED: Final = "already downloaded"
+
 # Spotify asks for a new login six months after the authorization.
 SPOTIFY_LOGIN_LIFETIME: Final = timedelta(days=180)
 

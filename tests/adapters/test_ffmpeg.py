@@ -81,6 +81,37 @@ def test_resampling_only_lowers_rate_and_depth() -> None:
 
 
 @pytest.mark.parametrize(
+    ("bitrate", "source_rate", "target_rate", "expected"),
+    [
+        # MPEG-2 only bitrates are clamped to 16-24 kHz.
+        (8, 44100, None, "24000"),
+        (8, None, None, "24000"),
+        (144, 96000, None, "24000"),
+        (24, 8000, None, "16000"),
+        (144, 22050, None, None),
+        # MPEG-2.5 bitrates keep low rates.
+        (32, 8000, None, None),
+        (64, 12000, None, None),
+        (64, None, None, None),
+        (64, 44100, 11025, "11025"),
+        # Above 64 kbps the rate is at least the MPEG-2 minimum.
+        (80, 12000, None, "16000"),
+        (128, None, None, "16000"),
+        (160, 44100, 11025, "16000"),
+        (160, 44100, None, None),
+    ],
+)
+def test_mp3_cbr_sample_rate_below_mpeg1(
+    bitrate: int, source_rate: int | None, target_rate: int | None, expected: str | None
+) -> None:
+    options = ConversionOptions(lossy_bitrate=bitrate, sample_rate=target_rate, mp3_cbr=True)
+
+    args = build_args("ffmpeg", SRC, DEST, options, SourceFormat(sample_rate=source_rate))
+
+    assert (args[args.index("-ar") + 1] if "-ar" in args else None) == expected
+
+
+@pytest.mark.parametrize(
     ("codec", "depth", "expected"),
     [
         (Codec.FLAC, 24, ["-sample_fmt", "s32", "-bits_per_raw_sample", "24"]),
@@ -416,6 +447,14 @@ async def test_verify_checks_decoded_duration(fake_ffmpeg: str) -> None:
 
     assert "-xerror" in spawner.calls[0]
     assert spawner.calls[0][-3:] == ("-f", "null", "-")
+
+
+async def test_verify_accepts_any_duration_without_an_expectation(fake_ffmpeg: str) -> None:
+    spawner = Spawner(FakeProcess(stdout=b"out_time_us=1"))
+
+    await FfmpegTranscoder(fake_ffmpeg, spawn=spawner).verify(SRC)
+
+    assert len(spawner.calls) == 1
 
 
 async def test_verify_requires_ffmpeg(tmp_path: Path) -> None:

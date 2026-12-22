@@ -323,6 +323,34 @@ async def test_favorites_expand(catalog: FakeCatalog) -> None:
     assert items[3].jobs[0].source == refs[2]
 
 
+async def test_empty_playlist_resolves_to_an_item_without_jobs(catalog: FakeCatalog) -> None:
+    catalog.playlists[PLAYLIST_ID] = (Playlist(PLAYLIST_ID, "Empty", tracks_count=0), [])
+    ref = ItemRef(ItemKind.PLAYLIST, PLAYLIST_ID)
+
+    [item] = await resolve(catalog, ref)
+
+    assert (item.ref, item.title, item.jobs, item.failed) == (ref, "Empty", (), ())
+
+
+async def test_failing_favorite_playlist_does_not_stop_the_others(catalog: FakeCatalog) -> None:
+    broken = Playlist("00000000-0000-0000-0000-000000000001", "Broken", tracks_count=1)
+    working = Playlist(PLAYLIST_ID, "Road", tracks_count=1)
+    catalog.playlists[PLAYLIST_ID] = (working, [catalog.tracks["1"]])
+    catalog.errors[f"get_playlist_tracks:{broken.id}"] = TidalApiError("down")
+    catalog.favorites[FavoritesKind.PLAYLISTS] = [broken, working]
+    source = ItemRef(ItemKind.FAVORITES, FavoritesKind.PLAYLISTS)
+
+    failed, resolved = await resolve(catalog, source)
+
+    assert failed.ref == ItemRef(ItemKind.PLAYLIST, broken.id)
+    assert failed.jobs == ()
+    [outcome] = failed.failed
+    assert (outcome.ref, outcome.title, outcome.source) == (failed.ref, "Broken", source)
+    assert resolved.ref == ItemRef(ItemKind.PLAYLIST, PLAYLIST_ID)
+    assert [job.track.id for job in resolved.jobs] == ["1"]
+    assert resolved.failed == ()
+
+
 async def test_album_folder_quality_ignores_per_track_quality(catalog: FakeCatalog) -> None:
     catalog.tracks["1"] = replace(catalog.tracks["1"], quality=Quality.HIGH)
     catalog.album_tracks["10"][0] = catalog.tracks["1"]

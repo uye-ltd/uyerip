@@ -24,6 +24,9 @@ from uyerip.services.models import (
 
 type FieldValues = Mapping[str, str | int]
 
+# Names of staged files; the library store removes abandoned ones by this prefix.
+TEMPORARY_PREFIX: Final = ".uyerip-part-"
+
 # Must match ALBUM_FIELDS, TRACK_FIELDS, and PLAYLIST_FIELDS in uyerip.config.settings.
 ALBUM_FIELDS: Final = frozenset(
     {
@@ -296,7 +299,7 @@ def resolve_collision(path: Path, taken: Collection[str]) -> Path:
 
 def temporary_path(path: Path) -> Path:
     """New staging file name next to `path`, with the same suffix."""
-    return path.with_name(f".uyerip-part-{uuid4().hex}{path.suffix}")
+    return path.with_name(f"{TEMPORARY_PREFIX}{uuid4().hex}{path.suffix}")
 
 
 def album_directory(

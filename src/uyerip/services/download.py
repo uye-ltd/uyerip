@@ -38,6 +38,7 @@ from uyerip.services.jobs import (
 )
 from uyerip.services.local import LocalLibrary, Target, conversion_profile
 from uyerip.services.models import (
+    SKIP_ALREADY_DOWNLOADED,
     AlbumType,
     ItemKind,
     ItemRef,
@@ -275,7 +276,7 @@ class _Run:
                     status=OutcomeStatus.SKIPPED,
                     path=matches[0],
                     extra_paths=matches[1:],
-                    reason="already downloaded",
+                    reason=SKIP_ALREADY_DOWNLOADED,
                     error_kind=None,
                 )
         self._finish(index, outcome)
@@ -508,7 +509,7 @@ class _Run:
             extra_paths=paths[1:],
             source=job.source,
             quality=quality,
-            reason="already downloaded" if status is OutcomeStatus.SKIPPED else None,
+            reason=SKIP_ALREADY_DOWNLOADED if status is OutcomeStatus.SKIPPED else None,
         )
 
     async def _media_identity(
