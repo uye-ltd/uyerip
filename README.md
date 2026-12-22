@@ -86,7 +86,7 @@ The Spotify tests also need `UYERIP_SPOTIFY__CLIENT_ID` and `UYERIP_SPOTIFY__CLI
 UYERIP_LIVE_ALBUM_ID=... UYERIP_LIVE_TRACK_ID=... UYERIP_LIVE_MIX_ID=... uv run poe test-live
 ```
 
-Probes of endpoints that have not been verified against the live API (mix items, favorites, album credits, lyrics) skip with a message when the account or region does not offer them.
+The mix items, favorites, album credits, and lyrics probes skip with a message when the account or region does not offer the data.
 
 ## Docs
 
@@ -228,7 +228,7 @@ Use the request ID from the download report to replay the original references an
 ```bash
 uyerip config show                  # effective settings; secrets are masked
 uyerip -f json config show
-uyerip config path                  # config file, .env, session file, log directory, download logs
+uyerip config path                  # config file, .env, Tidal and Spotify session files, log directory, download logs
 ```
 
 ### Troubleshooting

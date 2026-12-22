@@ -43,7 +43,7 @@ uv run uyerip download https://tidal.com/browse/album/123456
 uv run uyerip download https://tidal.com/browse/album/123456 --mp3
 ```
 
-The [home page](index.md) (the README) lists every command, option, exit code, and troubleshooting hint. `uyerip config path` shows where the session, download journals, and logs are stored.
+The [home page](index.md) (the README) lists every command, option, exit code, and troubleshooting hint. `uyerip config path` shows where the Tidal and Spotify sessions, download journals, and logs are stored.
 
 ### Spotify links
 

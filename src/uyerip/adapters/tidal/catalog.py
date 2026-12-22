@@ -78,11 +78,7 @@ def _validate[M: BaseModel](model: type[M], data: object, what: str) -> M:
 
 
 class TidalCatalog:
-    """`Catalog` backed by Tidal API v1, with ISRC and UPC lookups in API v2.
-
-    Not yet verified against the live API: `mixes/{id}/items`, `users/{uid}/favorites/*`,
-    `albums/{id}/items/credits`, and `tracks/{id}/lyrics`.
-    """
+    """`Catalog` backed by Tidal API v1, with ISRC and UPC lookups in API v2."""
 
     def __init__(self, api: TidalApi, open_api: TidalApi, *, page_concurrency: int = 4) -> None:
         self._api = api

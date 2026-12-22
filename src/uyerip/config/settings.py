@@ -219,7 +219,9 @@ class NamingSettings(BaseModel):
         default="{tracknumber:02d}. {artist} - {title}", description="Track file name template"
     )
     playlist_folder: str = Field(default="{playlist}", description="Playlist folder template")
-    ascii_only: bool = Field(default=False, description="Transliterate names to ASCII")
+    ascii_only: bool = Field(
+        default=False, description="Strip accents from names and drop other non-ASCII characters"
+    )
     max_name_bytes: int = Field(
         default=200, ge=32, le=255, description="Maximum UTF-8 bytes in one path component"
     )

@@ -27,7 +27,7 @@ def show(ctx: typer.Context) -> None:
 
 @app.command("path")
 def path(ctx: typer.Context) -> None:
-    """Show where settings, the session, and logs live."""
+    """Show where settings, the sessions, and logs live."""
     app_context = get_app_context(ctx)
     locations = locate(app_context.settings)
 
@@ -58,6 +58,7 @@ def locate(settings: Settings) -> dict[str, str]:
         "config_file": str(config_file_path()),
         "env_file": str(Path.cwd() / ".env"),
         "session_file": str(settings.tidal.resolved_session_file),
+        "spotify_session_file": str(settings.spotify.resolved_session_file),
         "download_logs": str(journal_dir(settings.log)),
         "log_dir": str(settings.log.resolved_dir),
         "log_file": str(settings.log.resolved_dir / settings.log.file_name),
