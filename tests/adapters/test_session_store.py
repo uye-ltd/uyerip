@@ -10,7 +10,7 @@ from pathlib import Path
 import pytest
 
 from uyerip.adapters.session_store import SPOTIFY_SESSIONS, TIDAL_SESSIONS, JsonSessionStore
-from uyerip.services.errors import AuthRequiredError, SpotifyAuthRequiredError
+from uyerip.services.errors import AuthRequiredError, SpotifyAuthRequiredError, StorageError
 from uyerip.services.models import SpotifySession, TidalSession
 
 SESSION = TidalSession(
@@ -41,7 +41,7 @@ def test_save_replaces_atomically(tmp_path: Path, monkeypatch: pytest.MonkeyPatc
         raise OSError("disk full")
 
     monkeypatch.setattr(os, "replace", fail)
-    with pytest.raises(OSError, match="disk full"):
+    with pytest.raises(StorageError, match="disk full"):
         store.save(TidalSession("other", None, SESSION.expires_at, "2", "DE"))
 
     assert store.load() == SESSION
@@ -155,7 +155,7 @@ async def test_session_lock_does_not_follow_symlink(tmp_path: Path) -> None:
     original.touch()
     store.path.with_suffix(".lock").symlink_to(original)
 
-    with pytest.raises(OSError, match="symbolic links"):
+    with pytest.raises(StorageError, match="symbolic links"):
         async with store.lock():
             pytest.fail("symlink lock acquired")
 
@@ -202,3 +202,52 @@ def test_corrupt_spotify_file(tmp_path: Path) -> None:
 
     with pytest.raises(SpotifyAuthRequiredError, match="is corrupt; run 'uyerip spotify login'"):
         JsonSessionStore(path, SPOTIFY_SESSIONS).load()
+
+
+def test_undecodable_file_is_corrupt(tmp_path: Path) -> None:
+    path = tmp_path / "session.json"
+    path.write_bytes(b"\xff\xfe\x00")
+
+    with pytest.raises(AuthRequiredError, match="is corrupt; run 'uyerip auth login'"):
+        JsonSessionStore(path, TIDAL_SESSIONS).load()
+
+
+def test_unreadable_file_reports_the_session_error(tmp_path: Path) -> None:
+    path = tmp_path / "session.json"
+    path.mkdir()
+
+    with pytest.raises(AuthRequiredError, match="Cannot read session file"):
+        JsonSessionStore(path, TIDAL_SESSIONS).load()
+
+
+def test_failed_save_is_a_storage_error(tmp_path: Path) -> None:
+    occupied = tmp_path / "occupied"
+    occupied.write_text("not a directory")
+
+    with pytest.raises(StorageError, match="Cannot write session file"):
+        JsonSessionStore(occupied / "session.json", TIDAL_SESSIONS).save(SESSION)
+
+
+def test_failed_clear_is_a_storage_error(tmp_path: Path) -> None:
+    path = tmp_path / "session.json"
+    path.mkdir()
+
+    with pytest.raises(StorageError, match="Cannot remove session file"):
+        JsonSessionStore(path, TIDAL_SESSIONS).clear()
+
+
+async def test_failed_lock_is_a_storage_error(tmp_path: Path) -> None:
+    occupied = tmp_path / "occupied"
+    occupied.write_text("not a directory")
+
+    with pytest.raises(StorageError, match="Cannot lock session file"):
+        async with JsonSessionStore(occupied / "session.json", TIDAL_SESSIONS).lock():
+            pytest.fail("lock acquired")
+
+
+async def test_lock_keeps_errors_of_its_body(tmp_path: Path) -> None:
+    store = JsonSessionStore(tmp_path / "session.json", TIDAL_SESSIONS)
+
+    with pytest.raises(PermissionError, match="from the body"):
+        async with store.lock():
+            raise PermissionError("from the body")

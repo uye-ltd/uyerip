@@ -72,8 +72,9 @@ class TidalSessionManager:
     async def _refresh_locked(self, session: TidalSession) -> TidalSession:
         async with self._lock():
             # Another process may have refreshed while this one waited for the lock.
-            stored = await asyncio.to_thread(self._store.load)
-            if stored is not None and stored.access_token != session.access_token:
+            # A logout meanwhile raises here, so the removed session is not saved again.
+            stored = await asyncio.to_thread(self._load)
+            if stored.access_token != session.access_token:
                 session = stored
                 if not self._needs_refresh(session):
                     return session

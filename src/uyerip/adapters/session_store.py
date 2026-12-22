@@ -4,7 +4,7 @@ import json
 import os
 import tempfile
 from collections.abc import AsyncIterator, Callable, Mapping
-from contextlib import asynccontextmanager
+from contextlib import AsyncExitStack, asynccontextmanager
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
@@ -17,6 +17,7 @@ from uyerip.services.errors import (
     AuthRequiredError,
     ServiceError,
     SpotifyAuthRequiredError,
+    StorageError,
 )
 from uyerip.services.models import SpotifySession, TidalSession
 
@@ -48,21 +49,30 @@ class JsonSessionStore[S]:
     @asynccontextmanager
     async def lock(self) -> AsyncIterator[None]:
         """Return the lock on `<file>.lock` that guards session mutations."""
-        await asyncio.to_thread(self.path.parent.mkdir, parents=True, exist_ok=True, mode=DIR_MODE)
-        async with file_lock(self.path.with_name(f"{self.path.name}.lock")):
+        async with AsyncExitStack() as stack:
+            # Only taking the lock is guarded; errors of the caller's block pass through.
+            try:
+                await asyncio.to_thread(
+                    self.path.parent.mkdir, parents=True, exist_ok=True, mode=DIR_MODE
+                )
+                await stack.enter_async_context(
+                    file_lock(self.path.with_name(f"{self.path.name}.lock"))
+                )
+            except OSError as error:
+                raise StorageError(f"Cannot lock session file {self.path}: {error}") from error
             yield
 
     def load(self) -> S | None:
         """Return the stored session, or None when there is no file."""
         try:
-            text = self.path.read_text(encoding="utf-8")
-        except FileNotFoundError:
-            return None
-        try:
-            data = json.loads(text)
+            data = json.loads(self.path.read_text(encoding="utf-8"))
             if data["schema_version"] != SCHEMA_VERSION:
                 raise ValueError("unsupported session schema version")
             return self._format.decode(data)
+        except FileNotFoundError:
+            return None
+        except OSError as error:
+            raise self._format.error(f"Cannot read session file {self.path}: {error}") from error
         except (ValueError, KeyError, TypeError) as error:
             raise self._format.error(
                 f"Session file {self.path} is corrupt; {self._format.login_hint}"
@@ -70,22 +80,25 @@ class JsonSessionStore[S]:
 
     def save(self, session: S) -> None:
         """Write the session to a temporary file and replace the old one."""
-        self.path.parent.mkdir(parents=True, exist_ok=True, mode=DIR_MODE)
-        data = json.dumps(
-            {"schema_version": SCHEMA_VERSION, **self._format.encode(session)}, indent=2
-        )
-        fd, temp_name = tempfile.mkstemp(prefix=f".{self.path.name}.", dir=self.path.parent)
         try:
-            with os.fdopen(fd, "w", encoding="utf-8") as file:
-                os.fchmod(file.fileno(), FILE_MODE)
-                file.write(data)
-                file.flush()
-                os.fsync(file.fileno())
-            os.replace(temp_name, self.path)
-        except BaseException:
-            with contextlib.suppress(FileNotFoundError):
-                os.unlink(temp_name)
-            raise
+            self.path.parent.mkdir(parents=True, exist_ok=True, mode=DIR_MODE)
+            data = json.dumps(
+                {"schema_version": SCHEMA_VERSION, **self._format.encode(session)}, indent=2
+            )
+            fd, temp_name = tempfile.mkstemp(prefix=f".{self.path.name}.", dir=self.path.parent)
+            try:
+                with os.fdopen(fd, "w", encoding="utf-8") as file:
+                    os.fchmod(file.fileno(), FILE_MODE)
+                    file.write(data)
+                    file.flush()
+                    os.fsync(file.fileno())
+                os.replace(temp_name, self.path)
+            except BaseException:
+                with contextlib.suppress(FileNotFoundError):
+                    os.unlink(temp_name)
+                raise
+        except OSError as error:
+            raise StorageError(f"Cannot write session file {self.path}: {error}") from error
 
     def clear(self) -> bool:
         """Remove the session file and return whether it existed."""
@@ -93,6 +106,8 @@ class JsonSessionStore[S]:
             self.path.unlink()
         except FileNotFoundError:
             return False
+        except OSError as error:
+            raise StorageError(f"Cannot remove session file {self.path}: {error}") from error
         return True
 
     async def save_locked(self, session: S) -> None:

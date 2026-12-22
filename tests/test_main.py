@@ -1,4 +1,5 @@
 import os
+from pathlib import Path
 from unittest.mock import patch
 
 import pytest
@@ -32,3 +33,42 @@ def test_main_rejects_invalid_configuration(
     assert exit_info.value.code == CONFIG_ERROR_EXIT_CODE
     assert "log.level" in capsys.readouterr().err
     mock_app.assert_not_called()
+
+
+def _assert_rejected(capsys: pytest.CaptureFixture[str]) -> str:
+    with patch("uyerip.main.app") as mock_app, pytest.raises(SystemExit) as exit_info:
+        main()
+    assert exit_info.value.code == CONFIG_ERROR_EXIT_CODE
+    mock_app.assert_not_called()
+    message = capsys.readouterr().err
+    assert message.startswith("Invalid configuration: ")
+    assert message.count("\n") == 1
+    return message
+
+
+def test_main_rejects_broken_toml(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], tmp_path: Path
+) -> None:
+    path = tmp_path / "broken.toml"
+    path.write_text("[log\n")
+    monkeypatch.setenv("UYERIP_CONFIG_FILE", str(path))
+
+    _assert_rejected(capsys)
+
+
+def test_main_rejects_invalid_json_variable(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setenv("UYERIP_LAYOUT__RULES", "{bad")
+
+    assert "layout" in _assert_rejected(capsys)
+
+
+def test_main_rejects_unusable_log_directory(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], tmp_path: Path
+) -> None:
+    occupied = tmp_path / "occupied"
+    occupied.write_text("not a directory")
+    monkeypatch.setenv("UYERIP_LOG__DIR", str(occupied))
+
+    assert str(occupied) in _assert_rejected(capsys)

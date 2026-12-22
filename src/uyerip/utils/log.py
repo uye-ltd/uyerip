@@ -11,6 +11,9 @@ from uyerip.config import LogSettings
 # Pass as ``extra`` to keep a record out of the console when the application reports it itself.
 FILE_ONLY = MappingProxyType({"console": False})
 
+# These log every request URL, including signed audio URLs.
+_URL_LOGGERS = ("httpx", "httpcore")
+
 
 class _AppFileHandler(logging.handlers.RotatingFileHandler):
     """Mark file handlers for replacement when logging is reconfigured."""
@@ -106,6 +109,8 @@ def setup_logging(config: LogSettings | None = None, *, console: bool = True) ->
     for handler in handlers:
         root_logger.addHandler(handler)
     root_logger.setLevel(config.level)
+    for name in _URL_LOGGERS:
+        logging.getLogger(name).setLevel(logging.WARNING)
 
     structlog.configure(
         processors=[*shared_processors, structlog.stdlib.ProcessorFormatter.wrap_for_formatter],

@@ -50,6 +50,7 @@ def restore_logging() -> Iterator[None]:
     """Undo global logging setup performed by a test."""
     root = logging.getLogger()
     handlers, level = root.handlers[:], root.level
+    library_levels = {name: logging.getLogger(name).level for name in ("httpx", "httpcore")}
     config = structlog.get_config()
     yield
     for handler in root.handlers:
@@ -57,6 +58,8 @@ def restore_logging() -> Iterator[None]:
             handler.close()
     root.handlers = handlers
     root.setLevel(level)  # Unlike assigning .level, this clears cached isEnabledFor results.
+    for name, library_level in library_levels.items():
+        logging.getLogger(name).setLevel(library_level)
     structlog.configure(**config)
 
 

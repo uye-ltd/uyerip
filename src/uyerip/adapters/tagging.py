@@ -339,6 +339,9 @@ def _write_mp3(path: Path, tags: TrackTags, fields: dict[str, str]) -> None:
                 data=cover,
             )
         )
+
+    # Saving as v2.3 keeps v2.4-only frames such as TDRC unless they are converted first.
+    items.update_to_v23()
     audio.save(v1=0, v2_version=3)
 
 

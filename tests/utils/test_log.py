@@ -3,6 +3,7 @@ import logging
 import logging.handlers
 from pathlib import Path
 
+import httpx
 import pytest
 
 import uyerip.config.settings as settings_module
@@ -253,3 +254,19 @@ def test_console_format_renders_traceback_itself(
     assert "RuntimeError" in err
     assert "boom" in err
     assert "Traceback" in err
+
+
+async def test_request_urls_stay_out_of_logs_even_when_verbose(
+    tmp_path: Path, clean_root_logger: logging.Logger, capsys: pytest.CaptureFixture[str]
+) -> None:
+    setup_logging(LogSettings(dir=tmp_path, level="DEBUG", console_level="DEBUG"))
+    transport = httpx.MockTransport(lambda _: httpx.Response(200))
+
+    async with httpx.AsyncClient(transport=transport) as client:
+        await client.get("https://audio.invalid/track.flac?token=signed-secret")
+    for handler in clean_root_logger.handlers:
+        handler.flush()
+
+    assert "signed-secret" not in capsys.readouterr().err
+    assert "signed-secret" not in (tmp_path / "uyerip.log").read_text()
+    assert logging.getLogger("httpcore").level == logging.WARNING

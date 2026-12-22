@@ -154,3 +154,17 @@ async def test_stale_stored_session_is_refreshed() -> None:
 
     assert session.access_token == "access-2"
     assert auth.refreshed == ["access-0", "other-but-expiring"]
+
+
+async def test_refresh_does_not_restore_a_session_removed_by_logout() -> None:
+    store, auth, lock = MemoryStore(FRESH), CountingAuth(), RecordingLock()
+    sessions = manager(store, auth, lock)
+    rejected = await sessions.current()
+    store.clear()
+
+    with pytest.raises(AuthRequiredError, match="Not logged in"):
+        await sessions.refresh(rejected)
+
+    assert auth.refreshed == []
+    assert store.saved == []
+    assert store.session is None

@@ -28,7 +28,7 @@ import-linter checks the layers (exhaustively per package), the third-party pack
 
 ## An invocation through the layers
 
-1. `main()` loads `Settings`. Invalid configuration is printed to stderr and exits with code 2. It then configures logging from `settings.log` and the console from `settings.console`.
+1. `main()` loads `Settings` and configures logging from `settings.log`. Invalid configuration or an unusable log directory is printed to stderr without a traceback and exits with code 2. It then configures the console from `settings.console`.
 2. The root callback in `cli/app.py` stores an `AppContext` (settings, console, output format, runtime factory) in `ctx.obj`. Commands read it with `get_app_context(ctx)`.
 3. A command resolves its input (arguments, `-i FILE`, piped stdin) and builds the options with `resolve_options(settings, overrides)`. Input errors end here with exit code 2.
 4. `run_command()` opens `build_runtime(settings)` inside `asyncio.run` and calls the command's `work(runtime, cancel)`. The runtime wires adapters into the use case and records real download attempts in a request journal. Ctrl-C sets the cancel token.
@@ -76,6 +76,7 @@ Add a subclass with its own `exit_code` for each new kind of expected failure. U
 3. It replaces the handlers it created before and keeps all others.
 4. It adds a stderr handler (console or JSON) and a rotating JSON file handler. With `console=False` it adds a no-op handler instead of the stderr handler, so `logging.lastResort` does not print either.
 5. It configures structlog to render through the same stdlib handlers, so structlog and stdlib records share one format.
+6. It sets the `httpx` and `httpcore` loggers to `WARNING`, because they log request URLs, including signed audio URLs.
 
 A record logged with `extra=FILE_ONLY` skips the console handler and still reaches the file handler. Use cases do not log the errors they raise; the CLI reports them.
 

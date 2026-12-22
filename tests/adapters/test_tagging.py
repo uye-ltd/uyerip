@@ -171,6 +171,18 @@ def test_mp3_round_trip_uses_id3v23(make_tags: MakeTags, audio_copy: AudioCopy) 
     assert audio["APIC:Cover"].mime == "image/jpeg"
 
 
+def test_mp3_date_is_written_in_id3v23_frames(make_tags: MakeTags, audio_copy: AudioCopy) -> None:
+    path = audio_copy("a.mp3")
+
+    MutagenTagger().write(path, make_tags())
+
+    raw = path.read_bytes()
+    assert b"TYER" in raw
+    assert b"TDAT" in raw
+    assert b"TDRC" not in raw
+    assert str(ID3(path)["TDRC"].text[0]) == "2020-05-17"
+
+
 def test_mp3_without_total_writes_plain_numbers(make_tags: MakeTags, audio_copy: AudioCopy) -> None:
     path = audio_copy("a.mp3")
 
