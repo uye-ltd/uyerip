@@ -2,6 +2,33 @@
 
 All notable changes to this project will be documented in this file.
 
+## v0.3.0 (2026-12-22)
+
+### Feat
+
+- **cli**: download by Spotify links and manage the Spotify login
+- **spotify**: read the catalog and playlists and log in with PKCE
+- **tidal**: look up tracks and albums by ISRC and UPC
+- **services**: resolve Spotify references by ISRC and UPC
+
+### Fix
+
+- **cli**: show the Spotify session file in config path
+- keep symbol-titled albums and refresh expired desktop sessions
+- **services**: fail only the track that has no valid path
+- keep signed URLs out of logs and report configuration and session errors
+- **services**: tell users to download the copy of a truncated playlist
+
+### Refactor
+
+- **services**: share the skip reason and staging prefix
+- **services**: move cover art out of the download run
+
+### Perf
+
+- **services**: index folder listings by name
+- **services**: download the tracks of one folder in parallel
+
 ## v0.2.0 (2026-12-21)
 
 ### Feat
