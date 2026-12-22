@@ -1,10 +1,11 @@
 # uyerip
 
-Command-line downloader for Tidal. It resolves tracks, albums, playlists, mixes, artists, and favorites, downloads them in the best quality your account allows, tags them (cover, credits, lyrics, ReplayGain), uses embedded ownership tags to skip matching downloads, and supports MP3 output.
+Command-line downloader for Tidal that also accepts Spotify links. It resolves tracks, albums, playlists, mixes, artists, and favorites, downloads them in the best quality your account allows, tags them (cover, credits, lyrics, ReplayGain), uses embedded ownership tags to skip matching downloads, and supports MP3 output.
 
 ## Features
 
 - Download from URLs, `kind:id` references, `favorites:*`, or a list piped from `search --refs`
+- Download the same music from Tidal by Spotify track, album, artist, and playlist links, matched by ISRC and UPC
 - Qualities `LOW`, `HIGH`, `LOSSLESS` with fallback to a lower one when a track lacks the requested one
 - Tagged audio with embedded lyrics and credits, plus embedded and saved covers
 - Failure isolation: one failed track does not stop the run. `retry REQUEST_ID` replays a retained request
@@ -19,6 +20,7 @@ Command-line downloader for Tidal. It resolves tracks, albums, playlists, mixes,
 - Python 3.14+
 - [uv](https://docs.astral.sh/uv/)
 - A Tidal account with a subscription
+- For Spotify links, your own [Spotify app](#spotify)
 - [ffmpeg](https://ffmpeg.org/) on `PATH` or configured with `UYERIP_CONVERSION__FFMPEG_PATH`
 
 ## Install
@@ -51,7 +53,7 @@ uv run poe check       # format check, lint, import contracts, type check, tests
 uv run poe quick       # lint, import contracts, type check
 uv run poe fmt
 uv run poe test-fast
-uv run poe test-live   # tests/integration against real Tidal; needs a session, see below
+uv run poe test-live   # tests/integration against real services; needs a session, see below
 uv run poe docs
 uv run poe audit
 ```
@@ -68,13 +70,17 @@ uv build
 
 ### Live tests
 
-`tests/integration/` talks to Tidal and is collected only with `--live`. It needs a stored session (`uyerip auth login`); without one, the tests skip. Downloads go to a temporary folder, never to your music folder. IDs come from the environment or `.env`; a test whose ID is unset skips.
+`tests/integration/` talks to Tidal and Spotify and is collected only with `--live`. It needs a stored session (`uyerip auth login`); without one, the tests skip. Downloads go to a temporary folder, never to your music folder. IDs come from the environment or `.env`; a test whose ID is unset skips.
 
 | Variable | Used for |
 |----------|----------|
 | `UYERIP_LIVE_ALBUM_ID` | Dry-run planning and the album credits probe |
 | `UYERIP_LIVE_TRACK_ID` | One LOW-quality download, its skip on a second run, and the lyrics probe |
 | `UYERIP_LIVE_MIX_ID` | The mix items probe |
+| `UYERIP_LIVE_SPOTIFY_TRACK_ID`, `_ALBUM_ID` | Dry-run matching; every item must be found |
+| `UYERIP_LIVE_SPOTIFY_ARTIST_ID`, `_PLAYLIST_ID` | Dry-run matching; some items may be unmatched |
+
+The Spotify tests also need `UYERIP_SPOTIFY__CLIENT_ID` and `UYERIP_SPOTIFY__CLIENT_SECRET`. A large artist or playlist can exceed the test timeout.
 
 ```bash
 UYERIP_LIVE_ALBUM_ID=... UYERIP_LIVE_TRACK_ID=... UYERIP_LIVE_MIX_ID=... uv run poe test-live
@@ -110,6 +116,7 @@ uyerip download track:123456 --flac
 uyerip download track:123456 --mp3
 uyerip download album:123456 --flac --mp3 v:2
 uyerip -f json download album:123456 > report.json
+uyerip download https://open.spotify.com/album/6dVIqQ8qmQ5GBnJ9shOYGE   # see "Spotify links"
 ```
 
 References are Tidal URLs (`tidal.com/browse/...`, `listen.tidal.com/...`, a trailing `/u`), `kind:id` (`track`, `album`, `playlist`, `mix`, `artist`), `favorites:tracks|albums|playlists`, bare playlist UUIDs, and bare numeric IDs.
@@ -126,11 +133,33 @@ References are Tidal URLs (`tidal.com/browse/...`, `listen.tidal.com/...`, a tra
 | `--renumber` / `--no-renumber` | Number playlist tracks by position (folder layout) |
 | `--flac` | Require a lossless stream and keep the FLAC |
 | `--mp3 [c:BITRATE\|v:QUALITY]` | Save MP3, at 320 kbps CBR by default. Add `--flac` to keep both audio files |
+| `--match-by-title` / `--no-match-by-title` | Search Tidal by title when no ISRC or UPC matches a Spotify item |
 | `--dry-run` | Show the planned paths without downloading |
 
 Defaults come from the settings (see [Configuration](#configuration)). Options override them for one run. The final table or JSON report (`-f json`) lists each reported output path and any warnings or failure reasons.
 
 Press Ctrl-C once to stop gracefully: running tracks are cancelled, temporary files removed, and the partial report printed (exit code 130). A second Ctrl-C cancels at once.
+
+#### Spotify links
+
+Set up a [Spotify app](#spotify) first. `download` accepts `open.spotify.com` track, album, artist, and playlist URLs and the matching `spotify:kind:id` URIs, also mixed with Tidal references. Audio and tags come from Tidal; Spotify only says what to download. Podcasts, Liked Songs, and `spotify.link` short links are not supported.
+
+| Link | What is downloaded |
+|------|--------------------|
+| Track | The Tidal track with the same ISRC, preferably on the same album |
+| Album | The Tidal album with the same UPC, or the one that contains the same recordings |
+| Artist | The artist's Tidal discography, with the `UYERIP_ARTIST__*` filters |
+| Playlist | Every track, numbered by its Spotify position |
+
+A login is needed only for your own private playlists (`uyerip spotify login`). Tracks, albums, artists, and public playlists are read with the client ID and secret. Spotify may limit an app to the contents of its user's own playlists; other playlists are then read from the embed page, as below.
+
+Spotify does not give the contents of some playlists, among them its editorial ones. uyerip then reads the public embed page, which lists at most 100 tracks: a longer playlist downloads its first 100 and reports the rest as a failed item. To get all of them, add the tracks to a new playlist of your own in Spotify, run `uyerip spotify login`, and download that playlist. The embed page is undocumented and can stop working.
+
+**Unmatched items.** Some music is not on Tidal, or is there under another ISRC or UPC. Such an item is reported as failed with its identifier, the other items are downloaded, and the exit code is 3. In a playlist, its position stays empty. Local files cannot be matched.
+
+**Matching by title.** `--match-by-title` (or `UYERIP_SPOTIFY__MATCH_BY_TITLE=true`) searches Tidal when the identifier finds nothing. A track must have the same title, a shared artist, and a duration within 2 seconds; an album the same title, a shared artist, and the same number of tracks. Each such match has a warning in the report: check it. Without the option nothing is matched by name.
+
+Use `--dry-run` to see the matches before downloading. A large playlist takes a while: every track needs several Tidal requests, limited by `UYERIP_DOWNLOADS__REQUESTS_PER_MINUTE`.
 
 #### Download layout
 
@@ -171,6 +200,16 @@ uyerip auth status              # always exits 0; shows whether a session is sto
 uyerip auth logout
 ```
 
+### spotify
+
+```bash
+uyerip spotify login [--open]    # prints a URL on stderr, then waits for the redirect
+uyerip spotify status            # shows whether a login is stored and when it expires
+uyerip spotify logout
+```
+
+The login uses a callback on `127.0.0.1`, so the browser must run on the same machine or forward that port.
+
 ### history and retry
 
 ```bash
@@ -197,6 +236,7 @@ uyerip config path                  # config file, .env, session file, log direc
 - Exit code 4, "Not logged in" or a rejected session: run `uyerip auth login` again. Tokens refresh on their own; a revoked refresh token needs a new login.
 - HTTP 429 or slow runs: uyerip retries with backoff and honors `Retry-After`. Lower `UYERIP_DOWNLOADS__MAX_CONCURRENT` or `UYERIP_DOWNLOADS__REQUESTS_PER_MINUTE`.
 - Exit code 6 means ffmpeg is missing. Install it or set `UYERIP_CONVERSION__FFMPEG_PATH`.
+- Exit code 11 means Spotify is not configured or the login is missing or expired: set the app credentials or run `uyerip spotify login`.
 - Exit code 3 means some tracks failed. The report lists the reasons and the request ID for `uyerip retry`.
 - Exit code 9, "Asset is not ready for playback" (401 subStatus 4005): the session's OAuth client may not play streams. Sessions made with an older uyerip used a client Tidal no longer lets stream: run `uyerip auth login` again. Otherwise run `uyerip auth import-desktop`, or set `UYERIP_TIDAL__CLIENT_ID` and `UYERIP_TIDAL__CLIENT_SECRET` and run `uyerip auth login` again.
 - `uyerip --verbose ...` raises the log level; `uyerip config path` shows the log directory.
@@ -215,6 +255,8 @@ uyerip config path                  # config file, .env, session file, log direc
 | 7 | An audio file could not be tagged or converted |
 | 8 | A library storage or download journal operation failed |
 | 9 | Tidal refused playback for the session's client |
+| 10 | Spotify request failed or returned an unexpected response |
+| 11 | Spotify is not configured, or the login is missing or expired |
 | 130 | Cancelled with Ctrl-C |
 
 With `-f json`, errors are JSON objects on stderr and stdout stays empty (a `download` that fails partway still prints its report).
@@ -278,12 +320,12 @@ On macOS, `uyerip auth import-desktop` instead reads the session of an already s
 
 ### Spotify
 
-Spotify references need your own Spotify app. Without one, everything else works.
+[Spotify links](#spotify-links) need your own Spotify app. Without one, everything else works.
 
 1. Open the [Spotify developer dashboard](https://developer.spotify.com/dashboard), sign in, and create an app that uses the Web API.
 2. Add the redirect URI `http://127.0.0.1:8888/callback` to the app. With another `UYERIP_SPOTIFY__CALLBACK_PORT`, use that port in the URI.
 3. Copy the client ID and client secret from the app settings into `.env` or the environment as `UYERIP_SPOTIFY__CLIENT_ID` and `UYERIP_SPOTIFY__CLIENT_SECRET`. Keep them out of version control.
-4. Optionally run `uyerip spotify login` to read your own playlists, including private ones. The tokens are stored in `UYERIP_SPOTIFY__SESSION_FILE` (by default `spotify-session.json` in the platform user data directory, mode 0600). Spotify asks for a new login after six months.
+4. Optionally run `uyerip spotify login` to read your own private playlists. The tokens are stored in `UYERIP_SPOTIFY__SESSION_FILE` (by default `spotify-session.json` in the platform user data directory, mode 0600). Spotify asks for a new login after six months.
 
 ## Configuration
 
@@ -368,8 +410,9 @@ src/
     │   ├── options.py       # option definitions shared by download and retry
     │   ├── reporting.py     # Rich progress sink and report rendering
     │   ├── callbacks/       # eager option callbacks (--version, --authors)
-    │   └── commands/        # download, search, auth, history, retry, config, completion
-    ├── adapters/            # external systems (Tidal API, library and session storage, tagging, ffmpeg)
+    │   └── commands/        # download, search, auth, spotify, history, retry, config, completion
+    ├── adapters/            # external systems (Tidal, Spotify, library and session storage, tagging, ffmpeg)
+    │   ├── spotify/
     │   └── tidal/
     ├── config/              # Settings sections and the TOML source
     ├── runtime/             # composition root shared by all interfaces: Runtime, options, journals, cancel token

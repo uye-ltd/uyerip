@@ -6,6 +6,7 @@
 - [uv](https://docs.astral.sh/uv/getting-started/installation/)
 - A Tidal account with a subscription
 - ffmpeg on `PATH` for downloads
+- Optional, for Spotify links: your own Spotify app
 
 ## Installation
 
@@ -43,6 +44,19 @@ uv run uyerip download https://tidal.com/browse/album/123456 --mp3
 ```
 
 The [home page](index.md) (the README) lists every command, option, exit code, and troubleshooting hint. `uyerip config path` shows where the session, download journals, and logs are stored.
+
+### Spotify links
+
+1. Create an app in the [Spotify developer dashboard](https://developer.spotify.com/dashboard) with the redirect URI `http://127.0.0.1:8888/callback`.
+2. Set `UYERIP_SPOTIFY__CLIENT_ID` and `UYERIP_SPOTIFY__CLIENT_SECRET` in `.env`.
+3. For your own private playlists, run `uyerip spotify login`.
+
+```bash
+uv run uyerip download https://open.spotify.com/album/6dVIqQ8qmQ5GBnJ9shOYGE --dry-run
+uv run uyerip download https://open.spotify.com/album/6dVIqQ8qmQ5GBnJ9shOYGE
+```
+
+Items are matched by ISRC and UPC; unmatched ones are reported as failed, and `--match-by-title` searches for them by name. Editorial playlists give only their first 100 tracks. See [Spotify links](index.md#spotify-links) for details and the workaround.
 
 ### Global flags
 
@@ -156,6 +170,7 @@ Behaviour can be overridden via environment variables or a `.env` file. Sections
 | Prefix | Controls |
 |--------|----------|
 | `UYERIP_TIDAL__*` | Stream quality, session file, client credentials, country |
+| `UYERIP_SPOTIFY__*` | Spotify app credentials, session file, matching by title, login port |
 | `UYERIP_DOWNLOADS__*` | Download folder, concurrency, rate limit, timeouts, retries |
 | `UYERIP_NAMING__*`, `UYERIP_LAYOUT__*`, `UYERIP_PLAYLISTS__*`, `UYERIP_ARTIST__*` | File name templates, playlist layout, discography filters |
 | `UYERIP_ARTWORK__*`, `UYERIP_METADATA__*` | Cover art, lyrics, credits, ReplayGain, excluded tags |

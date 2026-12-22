@@ -64,6 +64,40 @@ def test_download_one_track_then_skip_it(live_env: LiveEnv) -> None:
     assert [outcome["status"] for outcome in second["outcomes"]] == ["skipped"]
 
 
+def plan_spotify(live_env: LiveEnv, kind: str) -> list[dict[str, Any]]:
+    """Dry-run the Spotify item from `UYERIP_LIVE_SPOTIFY_<kind>_ID` and return its outcomes."""
+    item_id = live_env.require_id(f"SPOTIFY_{kind.upper()}_ID", f"a Spotify {kind} ID")
+    credentials = live_env.settings.spotify
+    if credentials.client_id is None or credentials.client_secret is None:
+        pytest.skip("set UYERIP_SPOTIFY__CLIENT_ID and UYERIP_SPOTIFY__CLIENT_SECRET")
+
+    ref = f"spotify:{kind}:{item_id}"
+    result = runner.invoke(app, ["-f", "json", "download", ref, "--dry-run"])
+
+    # 3 reports unmatched items, which a playlist or discography can have.
+    assert result.exit_code in {0, 3}, result.output
+    assert not live_env.downloads.exists()
+    outcomes: list[dict[str, Any]] = json.loads(result.stdout)["outcomes"]
+    assert {outcome["source"] for outcome in outcomes} == {ref}
+    return outcomes
+
+
+@pytest.mark.parametrize("kind", ["track", "album"])
+def test_dry_run_matches_a_spotify_item(live_env: LiveEnv, kind: str) -> None:
+    outcomes = plan_spotify(live_env, kind)
+
+    assert outcomes
+    assert {outcome["status"] for outcome in outcomes} == {"planned"}
+
+
+@pytest.mark.timeout(600)
+@pytest.mark.parametrize("kind", ["artist", "playlist"])
+def test_dry_run_plans_a_spotify_collection(live_env: LiveEnv, kind: str) -> None:
+    outcomes = plan_spotify(live_env, kind)
+
+    assert "planned" in {outcome["status"] for outcome in outcomes}
+
+
 def test_search_returns_hits(live_env: LiveEnv) -> None:
     hits = run_json(["search", "album", "dark side of the moon", "--limit", "5"])
 

@@ -5,7 +5,7 @@ Commands are thin: they read input, call a use case through the runtime, and ren
 | Layer | Location | Responsibility | May import |
 | --- | --- | --- | --- |
 | Services | `uyerip/services/` | Domain models, ports (Protocols), use cases, and `ServiceError` subclasses | Services and the standard library |
-| Adapters | `uyerip/adapters/` | Implementations of service ports: Tidal API, files, tagging, ffmpeg | Services, utilities, configuration, and third-party libraries |
+| Adapters | `uyerip/adapters/` | Implementations of service ports: Tidal and Spotify APIs, files, tagging, ffmpeg | Services, utilities, configuration, and third-party libraries |
 | Runtime | `uyerip/runtime/` | Composition root shared by all interfaces: settings, adapters, use cases | Adapters, services, utilities, configuration |
 | CLI | `uyerip/cli/` | Typer apps, options, `AppContext`, error reporting, output | Runtime, services, utilities, configuration |
 | Configuration | `uyerip/config/` | `Settings` with defaults in code, loaded from `UYERIP_*` and `.env` | Pydantic and the standard library |

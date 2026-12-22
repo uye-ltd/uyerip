@@ -1,6 +1,6 @@
 # AGENTS.md
 
-A CLI that downloads music from Tidal, built with [Typer](https://typer.tiangolo.com/), Rich output, structlog logging, and Pydantic Settings configuration. The core is independent of the CLI so other interfaces (for example a queue worker) can reuse it.
+A CLI that downloads music from Tidal, by Tidal or Spotify references, built with [Typer](https://typer.tiangolo.com/), Rich output, structlog logging, and Pydantic Settings configuration. The core is independent of the CLI so other interfaces (for example a queue worker) can reuse it.
 
 Distribution name: `uyerip` | Python package: `uyerip` | Entry point: `uyerip` | Environment prefix: `UYERIP_`
 
@@ -46,7 +46,7 @@ uv run --group docs properdocs build --strict
 main      src/uyerip/main.py   `uyerip` console script: loads settings, sets up logging, runs the app
 cli       src/uyerip/cli/      Typer apps, global options, AppContext, error reporting
 runtime   src/uyerip/runtime/  composition root shared by all interfaces: settings -> adapters -> use cases
-adapters  src/uyerip/adapters/ implementations of service ports: Tidal API, files, tagging, ffmpeg
+adapters  src/uyerip/adapters/ implementations of service ports: Tidal and Spotify APIs, files, tagging, ffmpeg
 utils     src/uyerip/utils/    console, logging, output, stdin, metadata helpers
 services  src/uyerip/services/ use cases, result types, ServiceError hierarchy
 config    src/uyerip/config/   UYERIP_* Settings with defaults in code
