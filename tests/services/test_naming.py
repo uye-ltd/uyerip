@@ -179,8 +179,8 @@ def test_resolve_collision() -> None:
     path = Path("/music/a.flac")
 
     assert resolve_collision(path, set()) == path
-    assert resolve_collision(path, {Path("/music/A.FLAC")}) == Path("/music/a (2).flac")
-    taken = {path, Path("/music/a (2).flac")}
+    assert resolve_collision(path, {"/music/a.flac"}) == Path("/music/a (2).flac")
+    taken = {"/music/a.flac", "/music/a (2).flac"}
     assert resolve_collision(path, taken) == Path("/music/a (3).flac")
 
 

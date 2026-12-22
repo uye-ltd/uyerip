@@ -280,12 +280,14 @@ def component(text: str, options: NamingOptions, suffix: str = "", reserve: int 
     )
 
 
-def resolve_collision(path: Path, taken: Collection[Path]) -> Path:
-    """Return `path`, or the first free `stem (N)suffix` for N >= 2; case-insensitive."""
-    keys = {str(other).casefold() for other in taken}
+def resolve_collision(path: Path, taken: Collection[str]) -> Path:
+    """Return `path`, or the first free `stem (N)suffix` for N >= 2.
+
+    `taken` holds case-folded paths.
+    """
     candidate = path
     number = 2
-    while str(candidate).casefold() in keys:
+    while str(candidate).casefold() in taken:
         candidate = path.with_name(f"{path.stem} ({number}){path.suffix}")
         number += 1
     return candidate

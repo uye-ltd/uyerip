@@ -251,10 +251,21 @@ def mark_numbering(path: Path, part: Path) -> None:
         raise StorageError(f"Cannot record numbering for {path}: {error}") from error
 
 
+def _numbering_journals(directory: Path) -> list[Path]:
+    # Runs for every track; `Path.glob` is much slower in large folders.
+    try:
+        names = os.listdir(directory)
+    except OSError:
+        return []
+    return [
+        directory / name for name in names if name.startswith(_NUMBERING) and name.endswith(".json")
+    ]
+
+
 def numbering_pending(directory: Path) -> bool:
     """Check whether a recorded chronological download was published."""
     try:
-        for journal in directory.glob(f"{_NUMBERING}*.json"):
+        for journal in _numbering_journals(directory):
             state = _read_journal(journal)
             target = _journal_entry(directory, state["target"])
             if file_identity(target) == _read_identity(state["file"]):
@@ -267,7 +278,7 @@ def numbering_pending(directory: Path) -> bool:
 def clear_numbering(directory: Path) -> None:
     """Clear the chronological download records after finalization."""
     try:
-        for journal in directory.glob(f"{_NUMBERING}*.json"):
+        for journal in _numbering_journals(directory):
             journal.unlink()
         _sync_directory(directory)
     except OSError as error:
@@ -317,7 +328,7 @@ def recovery_pending(directory: Path) -> bool:
     return (
         _present(directory / _JOURNAL)
         or _present(directory / _FORCE_JOURNAL)
-        or any(directory.glob(f"{_NUMBERING}*.json"))
+        or bool(_numbering_journals(directory))
     )
 
 

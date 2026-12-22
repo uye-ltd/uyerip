@@ -1,10 +1,11 @@
 import asyncio
 import json
 import re
-from collections.abc import Collection
-from dataclasses import asdict, dataclass, replace
+from collections.abc import Collection, Mapping
+from dataclasses import asdict, dataclass, field, replace
 from hashlib import sha256
 from pathlib import Path
+from typing import Final
 
 from uyerip.services import numbering
 from uyerip.services.errors import InvalidInputError, MediaError, StorageError
@@ -21,6 +22,9 @@ from uyerip.services.naming import (
 )
 from uyerip.services.numbering import FileIdentity, strip_number
 from uyerip.services.ports import LibraryStore, Transcoder
+
+# The ` (N)` of a collision name, before the extension if there is one.
+_VARIANT: Final = re.compile(r" \([0-9]+\)(?=(?:\.[^.]*)?\Z)")
 
 
 @dataclass(frozen=True, slots=True)
@@ -51,6 +55,37 @@ def _placement_pattern(stem: str, suffix: str) -> re.Pattern[str]:
     return re.compile(rf"{re.escape(stem)}(?: \([0-9]+\))?{re.escape(suffix)}", re.IGNORECASE)
 
 
+def _match_key(name: str) -> str:
+    """Fold a name so that names equal under `re.IGNORECASE` share a key."""
+    # `casefold` alone separates the dotted and dotless I from `i`.
+    return name.casefold().replace("i\u0307", "i").replace("\u0131", "i")
+
+
+@dataclass(slots=True)
+class _Folder:
+    """Index one folder's entries and planned files by name."""
+
+    listing: tuple[Path, ...]
+    paths: dict[Path, None] = field(default_factory=dict)
+    names: dict[str, Path] = field(default_factory=dict)
+
+    # Entries under their own key and under the key without ` (N)`.
+    variants: dict[str, dict[str, Path]] = field(default_factory=dict)
+
+    def add(self, path: Path) -> None:
+        if path in self.paths:
+            return
+        self.paths[path] = None
+        name = path.name.casefold()
+        self.names[name] = path
+        key = _match_key(name)
+        self.variants.setdefault(key, {})[name] = path
+
+        # The check for ")" only saves the substitution for most names.
+        if ")" in key and (base := _VARIANT.sub("", key)) != key:
+            self.variants.setdefault(base, {})[name] = path
+
+
 class LocalLibrary:
     """Inspect local media and keep the run's planned files and cached reads."""
 
@@ -62,11 +97,12 @@ class LocalLibrary:
         self._options = options
         self._root = root
         self.layout_key = _layout_key(options.layout, options.naming)
-        self._planned_files: dict[Path, MediaIdentity] = {}
+        self._planned_files: dict[Path, dict[Path, MediaIdentity]] = {}
         self._identities: dict[tuple[Path, FileIdentity], MediaIdentity | None] = {}
         self._verified: set[tuple[Path, FileIdentity, float | None]] = set()
         self._verification_locks: dict[Path, asyncio.Lock] = {}
         self._folders: dict[Path, tuple[Path, ...]] = {}
+        self._indexes: dict[Path, _Folder] = {}
         self._listing_generation = 0
         self._walked: dict[Path, tuple[Path, ...]] | None = None
         self._walk_error: StorageError | OSError | None = None
@@ -76,7 +112,9 @@ class LocalLibrary:
 
     def plan(self, path: Path, identity: MediaIdentity) -> None:
         """Register a file proposed by the dry run."""
-        self._planned_files[path] = identity
+        self._planned_files.setdefault(path.parent, {})[path] = identity
+        if (index := self._indexes.get(path.parent)) is not None:
+            index.add(path)
 
     def invalidate(self, directory: Path) -> None:
         """Discard listings after a storage operation or external lock acquisition."""
@@ -87,11 +125,26 @@ class LocalLibrary:
 
     async def entries(self, directory: Path) -> tuple[Path, ...]:
         """Return directory entries including the dry-run overlay."""
-        entries = await self._physical_entries(directory)
-        planned = (path for path in self._planned_files if path.parent == directory)
-        return tuple(dict.fromkeys((*entries, *planned)))
+        return tuple((await self._index(directory)).paths)
 
-    async def _physical_entries(self, directory: Path) -> tuple[Path, ...]:
+    async def _index(self, directory: Path) -> _Folder:
+        canonical, listing = await self._listing(directory)
+        index = self._indexes.get(directory)
+
+        # `invalidate` drops the listing, so an index is current while its listing is.
+        if index is None or index.listing is not listing:
+            index = self._indexes[directory] = _Folder(listing)
+            physical = (
+                listing if directory == canonical else (directory / path.name for path in listing)
+            )
+            for path in physical:
+                index.add(path)
+            for path in self._planned_files.get(directory, ()):
+                index.add(path)
+        return index
+
+    async def _listing(self, directory: Path) -> tuple[Path, tuple[Path, ...]]:
+        """Return the resolved directory and its cached physical entries."""
         canonical = await self._store.resolve_path(directory)
         if canonical not in self._folders:
             generation = self._listing_generation
@@ -100,6 +153,10 @@ class LocalLibrary:
                 self._folders[canonical] = entries
         else:
             entries = self._folders[canonical]
+        return canonical, entries
+
+    async def _physical_entries(self, directory: Path) -> tuple[Path, ...]:
+        canonical, entries = await self._listing(directory)
         if directory != canonical:
             return tuple(directory / path.name for path in entries)
         return entries
@@ -138,7 +195,7 @@ class LocalLibrary:
     async def identity(self, path: Path) -> MediaIdentity | None:
         """Read ownership metadata for the current file at a path."""
         fingerprint = await self._store.file_identity(path)
-        planned = self._planned_files.get(path)
+        planned = self._planned_files.get(path.parent, {}).get(path)
         if planned is not None:
             return planned if fingerprint is None or not fingerprint.symlink else None
         if fingerprint is None or not fingerprint.regular:
@@ -314,10 +371,14 @@ class LocalLibrary:
     ) -> tuple[tuple[Path, MediaIdentity], ...]:
         """Find local candidates with matching ownership and placement."""
         pattern = _placement_pattern(target.path.stem, target.path.suffix)
+        index = await self._index(target.path.parent)
+        similar = index.variants.get(_match_key(target.path.name), {})
+
+        # Matched before the next await, which may add planned files to the index.
+        matching = [path for path in similar.values() if pattern.fullmatch(path.name)]
+
         candidates = []
-        for existing in (await self.folder_entries(target.path.parent)).values():
-            if pattern.fullmatch(existing.name) is None:
-                continue
+        for existing in matching:
             identity = await self.identity(existing)
             if (
                 identity is not None
@@ -328,9 +389,9 @@ class LocalLibrary:
                 candidates.append((existing, identity))
         return tuple(candidates)
 
-    async def folder_entries(self, directory: Path) -> dict[str, Path]:
+    async def folder_entries(self, directory: Path) -> Mapping[str, Path]:
         """Index directory entries by case-insensitive name."""
-        return {path.name.casefold(): path for path in await self.entries(directory)}
+        return (await self._index(directory)).names
 
     def matches_profile(self, target: Target, identity: MediaIdentity, quality: Quality) -> bool:
         """Check the expected codec, encoding profile and quality."""

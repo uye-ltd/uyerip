@@ -125,7 +125,7 @@ class Resolver:
         self._root = options.output_dir or Path()
         self._albums: TaskCache[Album] = TaskCache()
         self._credits: TaskCache[Mapping[str, Credits]] = TaskCache()
-        self._taken: set[Path] = set()
+        self._taken: set[str] = set()  # case-folded paths
         self._claims: dict[tuple[str, str], str] = {}
         self._scheduled: set[tuple[str, ...]] = set()
 
@@ -508,7 +508,7 @@ class Resolver:
         claimed = self._claims.get(key)
         if claimed is None:
             path = resolve_collision(wanted, self._taken)
-            self._taken.add(path)
+            self._taken.add(str(path).casefold())
             claimed = self._claims[key] = path.name.removesuffix(_STEM_MARK)
         return claimed
 
