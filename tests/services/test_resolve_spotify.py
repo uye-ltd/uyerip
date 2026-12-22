@@ -226,7 +226,7 @@ async def test_truncated_playlist_adds_a_failure(
     [outcome] = notice.failed
     size = "first 1 of 250 entries" if total else "first 1 entries"
     assert size in (outcome.reason or "")
-    assert "copy it into your own account" in (outcome.reason or "")
+    assert "copy it into your own account and download the copy" in (outcome.reason or "")
 
 
 async def test_empty_playlist(catalog: FakeCatalog, spotify: FakeSpotify) -> None:
