@@ -296,6 +296,25 @@ def test_builtin_layout(source: str, expected: str) -> None:
     assert not numbered
 
 
+def test_layout_path_does_no_io(monkeypatch: pytest.MonkeyPatch) -> None:
+    def fail(*args: object, **kwargs: object) -> None:
+        raise AssertionError("layout_path touched the filesystem")
+
+    with monkeypatch.context() as patch:
+        for name in ("resolve", "stat", "lstat", "exists", "iterdir"):
+            patch.setattr(Path, name, fail)
+        path, _ = naming.layout_path(
+            ROOT,
+            TrackPlacement(TRACK, ALBUM),
+            NamingOptions(),
+            naming.LayoutOptions(),
+            source="album",
+            extension="flac",
+        )
+
+    assert path.is_relative_to(ROOT)
+
+
 def test_codec_rule_precedes_extension_rule() -> None:
     layout = naming.LayoutOptions(
         track="Fallback/{title}",

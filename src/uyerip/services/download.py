@@ -15,6 +15,7 @@ from uyerip.services.errors import (
     AssetNotReadyError,
     AuthRequiredError,
     DownloadIncompleteError,
+    InvalidInputError,
     JournalError,
     MediaError,
     NotStreamableError,
@@ -324,6 +325,8 @@ class _Run:
             stem, numbered = layout_path(
                 root, placement, naming, layout, source=source, extension=extension, codec=codec
             )
+            if not (await self._ports.library.resolve_path(stem.parent)).is_relative_to(root):
+                raise InvalidInputError(f"Output directory escapes download root: {stem.parent}")
             if numbered and assign_sequence:
                 stem, _ = layout_path(
                     root,

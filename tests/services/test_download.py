@@ -626,6 +626,72 @@ async def test_failed_ref_does_not_stop_the_next(
     assert report.outcomes[0].source == missing
 
 
+def _add_other_album(harness: Harness) -> None:
+    other = replace(make_album("20", "Other"), albumartist="Other")
+    harness.catalog.add_album(other, [make_track("3", other)])
+
+
+@pytest.mark.parametrize("kind", ["album", "track", "playlist"])
+async def test_unrenderable_track_fails_only_itself(
+    harness: Harness, options: DownloadOptions, tmp_path: Path, kind: str
+) -> None:
+    lossy = replace(harness.catalog.tracks["2"], quality=Quality.HIGH)
+    harness.catalog.add_album(harness.catalog.albums["10"], [harness.catalog.tracks["1"], lossy])
+    _add_other_album(harness)
+    harness.catalog.playlists[PLAYLIST_ID] = (
+        Playlist(PLAYLIST_ID, "Mix"),
+        [harness.catalog.tracks["1"], lossy],
+    )
+    refs = {
+        "album": (ALBUM_REF,),
+        "track": (ItemRef(ItemKind.TRACK, "2"), ItemRef(ItemKind.TRACK, "1")),
+        "playlist": (PLAYLIST_REF,),
+    }[kind]
+    layout = LayoutOptions(enabled=True, track="{albumartist}/{bit_depth:02d} {title}")
+
+    report = await run(
+        harness, replace(options, layout=layout), *refs, ItemRef(ItemKind.ALBUM, "20")
+    )
+
+    assert by_ref(report) == {
+        "track:1": OutcomeStatus.DOWNLOADED,
+        "track:2": OutcomeStatus.FAILED,
+        "track:3": OutcomeStatus.DOWNLOADED,
+    }
+    [failed] = [outcome for outcome in report.outcomes if outcome.status is OutcomeStatus.FAILED]
+    assert failed.error_kind == "InvalidInputError"
+    assert "Cannot render" in (failed.reason or "")
+    assert files(tmp_path / "Other") == ["16 Song 3.flac"]
+
+
+@pytest.mark.parametrize("dry_run", [False, True])
+@pytest.mark.parametrize("album_type", [AlbumType.ALBUM, AlbumType.SINGLE])
+async def test_symlinked_artist_folder_fails_only_its_tracks(
+    harness: Harness, tmp_path: Path, dry_run: bool, album_type: AlbumType
+) -> None:
+    root, outside = tmp_path / "library", tmp_path / "outside"
+    root.mkdir()
+    outside.mkdir()
+    (root / "Artist").symlink_to(outside, target_is_directory=True)
+    album = replace(harness.catalog.albums["10"], type=album_type)
+    harness.catalog.add_album(album, harness.catalog.album_tracks["10"])
+    _add_other_album(harness)
+    options = DownloadOptions(output_dir=root, layout=LayoutOptions(enabled=True), dry_run=dry_run)
+
+    report = await run(harness, options, ALBUM_REF, ItemRef(ItemKind.ALBUM, "20"))
+
+    completed = OutcomeStatus.PLANNED if dry_run else OutcomeStatus.DOWNLOADED
+    assert by_ref(report) == {
+        "track:1": OutcomeStatus.FAILED,
+        "track:2": OutcomeStatus.FAILED,
+        "track:3": completed,
+    }
+    for outcome in report.outcomes[:2]:
+        assert outcome.error_kind == "InvalidInputError"
+        assert (outcome.reason or "").startswith("Output directory escapes download root: ")
+    assert list(outside.iterdir()) == []
+
+
 def _playlist_setup(harness: Harness) -> None:
     other = make_album("60", "Other")
     harness.catalog.add_album(other, [make_track("61", other, 1)])

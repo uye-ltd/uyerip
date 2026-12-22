@@ -8,6 +8,7 @@ from typing import Any, Final
 from uyerip.services.concurrency import TaskCache, first_error, gather_all
 from uyerip.services.errors import (
     SPOTIFY_SETUP_HINT,
+    InvalidInputError,
     NotFoundError,
     NotStreamableError,
     SpotifyApiError,
@@ -306,8 +307,10 @@ class Resolver:
     async def _track(self, track: Track, source: ItemRef) -> ResolvedItem:
         album = await self._album_of(track.album.id)
         credits_by_track = await self._credits_of(album.id)
-        job = self._place(track, album, source, credits_by_track.get(track.id))
-        return ResolvedItem(track.ref, track.title, jobs=self._new_jobs([job]))
+        placed = self._try_place(track, album, source, credits_by_track.get(track.id))
+        if isinstance(placed, TrackOutcome):
+            return ResolvedItem(track.ref, track.title, failed=(placed,))
+        return ResolvedItem(track.ref, track.title, jobs=self._new_jobs([placed]))
 
     async def _album(self, album_id: str, source: ItemRef) -> ResolvedItem:
         try:
@@ -322,11 +325,16 @@ class Resolver:
             tracks_task.result(),
             credits_task.result(),
         )
-        jobs = [
-            self._place(track, album, source, credits_by_track.get(track.id)) for track in tracks
-        ]
+        jobs: list[TrackJob] = []
+        failed: list[TrackOutcome] = []
+        for track in tracks:
+            placed = self._try_place(track, album, source, credits_by_track.get(track.id))
+            if isinstance(placed, TrackOutcome):
+                failed.append(placed)
+            else:
+                jobs.append(placed)
         title = f"{album.albumartist} - {album.title}"
-        return ResolvedItem(album.ref, title, jobs=self._new_jobs(jobs))
+        return ResolvedItem(album.ref, title, jobs=self._new_jobs(jobs), failed=tuple(failed))
 
     async def _playlist(
         self,
@@ -377,8 +385,11 @@ class Resolver:
                 continue
             credits_by_track = credits_of[album.id]
             context = self._context(playlist, ref, entry.position)
-            job = self._place(track, album, source, credits_by_track.get(track.id), context)
-            jobs.append(replace(job, warnings=entry.warnings))
+            placed = self._try_place(track, album, source, credits_by_track.get(track.id), context)
+            if isinstance(placed, TrackOutcome):
+                failed.append(replace(placed, warnings=entry.warnings))
+            else:
+                jobs.append(replace(placed, warnings=entry.warnings))
 
         return ResolvedItem(
             ref,
@@ -416,6 +427,20 @@ class Resolver:
             )
         except ITEM_ERRORS:
             return {}
+
+    def _try_place(
+        self,
+        track: Track,
+        album: Album,
+        source: ItemRef,
+        track_credits: Credits | None,
+        context: PlaylistContext | None = None,
+    ) -> TrackJob | TrackOutcome:
+        """Place a track, or fail only that track when it has no valid path."""
+        try:
+            return self._place(track, album, source, track_credits, context)
+        except InvalidInputError as error:
+            return failed_outcome(track.ref, track.title, error, source)
 
     def _place(
         self,

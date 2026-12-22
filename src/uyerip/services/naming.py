@@ -415,7 +415,5 @@ def layout_path(  # noqa: PLR0913
         fields.update(playlist_fields(context.playlist))
     parts = template.split("/")
     directory = root.joinpath(*(component(render(part, fields), naming) for part in parts[:-1]))
-    if not directory.resolve().is_relative_to(root.resolve()):
-        raise InvalidInputError(f"Output directory escapes download root: {directory}")
     stem = component(render(parts[-1], fields), naming, reserve=STEM_RESERVE_BYTES + reserve)
     return directory / stem, _SEQUENCE_PREFIX.match(parts[-1]) is not None
