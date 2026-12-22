@@ -33,13 +33,3 @@ def authors_cb(v: bool = False) -> None:
         console.print("\n".join(authors_strings))
 
         raise Exit(0)
-
-
-def summary_cb(v: bool = False) -> None:
-    """Show the summary of the CLI."""
-    if v:
-        meta, console = get_project_meta(), get_console()
-
-        console.print(f"{meta['summary']}")
-
-        raise Exit(0)

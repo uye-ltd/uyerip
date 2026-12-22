@@ -339,11 +339,6 @@ def _artists(artists: Sequence[ArtistModel], fallback: ArtistModel | None) -> tu
     return tuple(Artist(str(artist.id), artist.name) for artist in chosen)
 
 
-def to_artist(model: ArtistModel) -> Artist:
-    """Map an artist."""
-    return Artist(str(model.id), model.name)
-
-
 def to_track(model: TrackModel) -> Track:
     """Map a track."""
     artists = _artists(model.artists, model.artist)

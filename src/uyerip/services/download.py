@@ -6,10 +6,10 @@ from dataclasses import dataclass, replace
 from datetime import date
 from pathlib import Path
 from typing import Final
-from uuid import uuid4
 
 from uyerip.services import numbering
-from uyerip.services.concurrency import TaskCache, first_error, until_cancelled
+from uyerip.services.concurrency import first_error, until_cancelled
+from uyerip.services.covers import CoverPorts, Covers
 from uyerip.services.errors import (
     LOGIN_HINT,
     AssetNotReadyError,
@@ -56,12 +56,11 @@ from uyerip.services.models import (
 )
 from uyerip.services.naming import (
     DIRECT_SOURCES,
-    NamingOptions,
     SinglesNumbering,
     TrackPlacement,
     layout_path,
     layout_source,
-    uses_disc_directory,
+    temporary_path,
 )
 from uyerip.services.ports import (
     ArtworkSource,
@@ -81,7 +80,6 @@ from uyerip.services.ports import (
 from uyerip.services.resolve import ITEM_ERRORS, ResolvedItem, Resolver, failed_outcome
 
 PROGRESS_STEP_BYTES: Final = 512 * 1024
-COVER_CACHE_SIZE: Final = 32
 PLAYBACK_DENIED: Final = (
     "Tidal refused playback for this session's client (401 subStatus 4005 on every quality); "
     f"{LOGIN_HINT}, or log in with another client via "
@@ -117,15 +115,6 @@ def conversion_target(source: Path, options: ConversionOptions) -> Path:
         return target
     suffix = options.copy_suffix or f" ({options.codec.value})"
     return source.with_name(f"{source.stem}{suffix}{source.suffix}")
-
-
-def cover_directory(job: TrackJob, naming: NamingOptions) -> Path | None:
-    """Album folder that gets `cover.jpg`; None for playlist folders and loose singles."""
-    if job.playlist is not None and job.playlist.shapes_tags:
-        return None
-    if job.album.type is AlbumType.SINGLE and not naming.singles_in_album_folder:
-        return None
-    return job.directory.parent if uses_disc_directory(job.album, naming) else job.directory
 
 
 def require_complete(report: RunReport) -> RunReport:
@@ -198,10 +187,10 @@ class _Run:
         self._limit = asyncio.Semaphore(request.options.max_concurrent)
         self._order = itertools.count()
         self._outcomes: dict[int, TrackOutcome] = {}
-        self._covers: TaskCache[bytes] = TaskCache(max_done=COVER_CACHE_SIZE)
-        self._cover_dirs: set[Path] = set()
-        self._cover_locks: dict[Path, asyncio.Lock] = {}
-        self._cover_warnings: set[tuple[Path, str]] = set()
+        cover_ports = CoverPorts(
+            ports.artwork, ports.library, ports.run_blocking, ports.save_cover, self._publish
+        )
+        self._covers = Covers(cover_ports, request.options, root)
         self._numbered: dict[Path, ItemRef] = {}
         self._blocked: dict[Path, BaseException] = {}
         self._local = LocalLibrary(ports.library, ports.transcoder, request.options, root)
@@ -595,7 +584,7 @@ class _Run:
         self, job: TrackJob, stream: StreamInfo, targets: tuple[Target, ...], source: Path | None
     ) -> TrackOutcome:
         flags = self._options.metadata
-        cover, warnings = await self._embedded_cover(job)
+        cover, warnings = await self._covers.embedded(job)
         tags = TrackTags(
             job,
             stream,
@@ -621,7 +610,7 @@ class _Run:
             if target.role == MediaRole.ORIGINAL:
                 source = path
         if wrote and paths:
-            cover_warning = await self._save_cover(job, paths[0])
+            cover_warning = await self._covers.save(job, paths[0])
             if cover_warning is not None:
                 warnings += (cover_warning,)
         status = OutcomeStatus.DOWNLOADED if wrote else OutcomeStatus.SKIPPED
@@ -646,7 +635,7 @@ class _Run:
             if staging.target.numbered:
                 return await self._store_numbered(staging), True
 
-        part = self._temporary(staging.target.path)
+        part = temporary_path(staging.target.path)
         try:
             await self._fill(staging, part)
             async with self._locked(target, staging.source):
@@ -771,7 +760,7 @@ class _Run:
         """Write a numbered output without releasing the lock, because its tag holds the number."""
         located, job = staging.target, staging.tags.job
         owned = staging.expected is not None
-        part = self._temporary(located.path)
+        part = temporary_path(located.path)
         try:
             await self._fill(staging, part)
             if self._uses_chronology(job, located) and not owned:
@@ -800,7 +789,7 @@ class _Run:
         temporary = None
         try:
             if source is None:
-                temporary = self._temporary(part.with_suffix(f".{stream.extension}"))
+                temporary = temporary_path(part.with_suffix(f".{stream.extension}"))
                 await self._fetch(job, stream, temporary, None)
                 source = temporary
             await self._ports.transcoder.convert(source, part, conversion)
@@ -825,12 +814,6 @@ class _Run:
             number += 1
             candidate = nominal.with_stem(f"{nominal.stem} ({number})")
         return replace(target, path=candidate)
-
-    _TEMPORARY_PREFIX: Final = ".uyerip-part-"
-
-    @staticmethod
-    def _temporary(path: Path) -> Path:
-        return path.with_name(f"{_Run._TEMPORARY_PREFIX}{uuid4().hex}{path.suffix}")
 
     async def _tag_verify(self, job: TrackJob, part: Path, tags: TrackTags) -> None:
         await self._ports.run_blocking(self._ports.tagger.write, part, tags)
@@ -929,21 +912,6 @@ class _Run:
         except ITEM_ERRORS:
             return None
 
-    async def _embedded_cover(self, job: TrackJob) -> tuple[bytes | None, tuple[str, ...]]:
-        artwork = self._options.artwork
-        if not artwork.embed or job.cover_id is None:
-            return None, ()
-        try:
-            return await self._cover(job.cover_id, artwork.embed_px), ()
-        except (ServiceError, OSError) as error:
-            return None, (f"Cover not embedded: {error}",)
-
-    async def _cover(self, cover_id: str, size_px: int) -> bytes:
-        artwork = self._ports.artwork
-        return await self._covers.get(
-            f"{cover_id}:{size_px}", lambda: artwork.get_cover(cover_id, size_px)
-        )
-
     def _progress(self, job: TrackJob) -> ByteProgress:
         last = -PROGRESS_STEP_BYTES
 
@@ -955,60 +923,3 @@ class _Run:
             self._sink.emit(TrackProgress(self._request_id, job.ref, received, total))
 
         return report
-
-    async def _save_cover(self, job: TrackJob, audio: Path) -> str | None:
-        artwork = self._options.artwork
-        layout = self._options.layout
-        naming = self._options.naming
-        if (
-            not artwork.save
-            or job.cover_id is None
-            or layout.track is not None
-            or layout.rules
-            or naming.album_folder != NamingOptions().album_folder
-            or job.album.type is AlbumType.SINGLE
-            or layout_source(job.source) in DIRECT_SOURCES
-        ):
-            return None
-        directory = cover_directory(replace(job, directory=audio.parent), naming)
-        if directory is None or directory in self._cover_dirs:
-            return None
-        path = directory / artwork.file_name
-        invalid = None
-        if path.suffix.lower() not in {".jpg", ".jpeg"}:
-            invalid = "the cover name must have a JPEG extension"
-        elif not (await self._ports.library.resolve_path(directory)).is_relative_to(self._root):
-            invalid = "the cover directory escapes the download root"
-        if invalid is not None:
-            return f"Cover not saved: {invalid}"
-        async with self._cover_locks.setdefault(directory, asyncio.Lock()):
-            if directory in self._cover_dirs:
-                return None
-            return await self._publish_cover(job.cover_id, path)
-
-    async def _publish_cover(self, cover_id: str, path: Path) -> str | None:
-        directory = path.parent
-        size_px = self._options.artwork.save_px
-        if await self._ports.library.file_identity(path) is not None:
-            if self._options.force:
-                return self._cover_warning(directory, f"{path} already exists")
-            return None
-        part = self._temporary(path)
-        try:
-            data = await self._cover(cover_id, size_px)
-            await self._ports.run_blocking(self._ports.save_cover, data, part)
-            await self._publish(part, path)
-            self._cover_dirs.add(directory)
-        except (ServiceError, OSError) as error:
-            self._covers.discard_failed(f"{cover_id}:{size_px}")
-            return self._cover_warning(directory, str(error))
-        finally:
-            await self._ports.library.remove(part)
-        return None
-
-    def _cover_warning(self, directory: Path, reason: str) -> str | None:
-        key = (directory, reason)
-        if key in self._cover_warnings:
-            return None
-        self._cover_warnings.add(key)
-        return f"Cover not saved: {reason}"

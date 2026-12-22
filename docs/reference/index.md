@@ -36,6 +36,7 @@ The pages below are generated from public objects in `src/uyerip/`.
 | `uyerip.services.resolve` | Turn references into track jobs |
 | `uyerip.services.download` | Download a request: fallback, tagging, conversion, report |
 | `uyerip.services.local` | Inspect local media and cache file checks within a download run |
+| `uyerip.services.covers` | Fetch, cache, embed, and save cover art within a download run |
 | `uyerip.services.search` | Search the catalog with input validation |
 | `uyerip.services.history` | List downloads by their ownership tags |
 | `uyerip.services.numbering` | Plan chronological filenames |
@@ -45,8 +46,8 @@ The pages below are generated from public objects in `src/uyerip/`.
 | `uyerip.adapters.files` | Write and remove files and acquire advisory locks |
 | `uyerip.adapters.library_store` | Access the local library and recover publication transactions |
 | `uyerip.adapters.transfer` | Retry transient download failures with backoff |
-| `uyerip.adapters.fetch` | Download and decrypt audio streams to a `.part` file |
-| `uyerip.adapters.artwork` | Download, resize, and save cover art |
+| `uyerip.adapters.fetch` | Download and decrypt audio streams to a temporary file |
+| `uyerip.adapters.artwork` | Download and save cover art |
 | `uyerip.adapters.tagging` | Write tags and covers into FLAC, MP4, MP3, and Ogg files |
 | `uyerip.adapters.ffmpeg` | Convert audio files with ffmpeg and verify the output |
 | `uyerip.adapters.http` | Send requests with retries and rate limiting |

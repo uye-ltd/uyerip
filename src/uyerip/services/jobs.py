@@ -67,7 +67,7 @@ class ConversionMode(StrEnum):
 
 @dataclass(frozen=True, slots=True)
 class ConversionOptions:
-    """Post-download conversion; mirrors the `conversion` settings without `enabled`."""
+    """Post-download conversion."""
 
     codec: Codec = Codec.MP3
     mode: ConversionMode = ConversionMode.COPY
@@ -158,7 +158,7 @@ class ArtworkOptions:
 
 @dataclass(frozen=True, slots=True)
 class MetadataOptions:
-    """Tags and sidecars; mirrors the `metadata` settings."""
+    """Embedded tags; mirrors the `metadata` settings."""
 
     embed_lyrics: bool = True
     credits: bool = True

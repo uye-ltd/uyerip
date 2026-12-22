@@ -125,7 +125,7 @@ References are Tidal URLs (`tidal.com/browse/...`, `listen.tidal.com/...`, a tra
 |--------|--------|
 | `-i`, `--input FILE` | Read references from a file; `-` reads stdin |
 | `--type KIND` | Kind of bare numeric IDs |
-| `-q`, `--quality` | `LOW`, `HIGH`, or `LOSSLESS`; lower qualities are tried when a track lacks the requested one |
+| `-q`, `--quality` | `LOW`, `HIGH`, or `LOSSLESS`, with no fallback: a track that Tidal does not grant at this quality fails. Without it, the `tidal.quality` setting applies and lower qualities are tried |
 | `-o`, `--output-dir` | Download root |
 | `--force` | Refresh matching files already on disk |
 | `--playlist-layout folder\|library` | Tracks in the playlist folder, or in their album folders |
@@ -172,7 +172,7 @@ Direct track references and `favorites:tracks` use `Artist - Title.ext` in the d
 
 #### Output formats
 
-The default saves audio in the delivered stream format, with fallback from FLAC to M4A when lossless is unavailable. `--flac` requires a FLAC stream. `--mp3` writes MP3 only, and `--flac --mp3` saves both. `--mp3 c:256` sets a constant bitrate of 256 kbps. `--mp3 v:2` uses LAME variable bitrate at quality level 2 (0 is highest, 9 is lowest). Both forms also accept an equals sign, as in `--mp3=c:256`.
+The default saves audio in the delivered stream format. Without `-q`, a track that is unavailable at the `tidal.quality` setting falls back to a lower quality, so lossless falls back from FLAC to M4A. `--flac` requires a FLAC stream. `--mp3` writes MP3 only, and `--flac --mp3` saves both. `--mp3 c:256` sets a constant bitrate of 256 kbps. `--mp3 v:2` uses LAME variable bitrate at quality level 2 (0 is highest, 9 is lowest). Both forms also accept an equals sign, as in `--mp3=c:256`.
 
 ffmpeg is required for every real download. Dry runs can plan paths without it. Lyrics are embedded in audio tags when available and enabled.
 

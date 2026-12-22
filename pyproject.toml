@@ -293,7 +293,7 @@ containers = ["uyerip.services"]
 layers = [
     "worker",
     "download",
-    "resolve | search | auth | history | local",
+    "resolve | search | auth | history | local | covers",
     "match",
     "concurrency",
     "ports",

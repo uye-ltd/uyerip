@@ -23,7 +23,7 @@ _MPEG2_ONLY_BITRATE: Final = 144
 _MPEG25_MAX_BITRATE: Final = 64
 _MPEG1_MIN_BITRATE: Final = 32
 
-# ffmpeg encoder arguments and muxer name per target codec; the output file is `.part`.
+# ffmpeg encoder arguments and muxer name per target codec.
 _CODEC_ARGS: Final = {
     Codec.FLAC: ("flac", ["-c:a", "flac"]),
     Codec.ALAC: ("ipod", ["-c:a", "alac"]),

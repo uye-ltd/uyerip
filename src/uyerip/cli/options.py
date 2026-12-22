@@ -8,7 +8,12 @@ from uyerip.services.models import Quality
 
 QualityOption = Annotated[
     Quality | None,
-    Option("--quality", "-q", case_sensitive=False, help="Stream quality; the setting if omitted."),
+    Option(
+        "--quality",
+        "-q",
+        case_sensitive=False,
+        help="Exact stream quality, no fallback; if omitted, the setting with fallback.",
+    ),
 ]
 OutputDirOption = Annotated[
     Path | None,

@@ -6,6 +6,7 @@ from enum import StrEnum
 from pathlib import Path
 from string import Formatter
 from typing import Final
+from uuid import uuid4
 
 from uyerip.services.errors import InvalidInputError
 from uyerip.services.models import (
@@ -54,7 +55,7 @@ PLAYLIST_FIELDS: Final = frozenset({"playlist", "playlist_id", "owner"})
 # Bytes kept free in a track stem for the extension and a collision mark " (99)".
 STEM_RESERVE_BYTES: Final = 16
 
-# Longest `copy_suffix` in bytes; it must match `ConversionSettings.copy_suffix`.
+# Longest `ConversionOptions.copy_suffix` in bytes.
 MAX_COPY_SUFFIX_BYTES: Final = 32
 
 MIN_NAME_BYTES: Final = 32
@@ -291,6 +292,11 @@ def resolve_collision(path: Path, taken: Collection[str]) -> Path:
         candidate = path.with_name(f"{path.stem} ({number}){path.suffix}")
         number += 1
     return candidate
+
+
+def temporary_path(path: Path) -> Path:
+    """New staging file name next to `path`, with the same suffix."""
+    return path.with_name(f".uyerip-part-{uuid4().hex}{path.suffix}")
 
 
 def album_directory(
