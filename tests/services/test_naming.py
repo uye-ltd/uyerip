@@ -29,6 +29,7 @@ from uyerip.services.naming import (
     sanitize_component,
     track_location,
     truncate_bytes,
+    uses_field,
 )
 
 ROOT = Path("/music")
@@ -365,3 +366,18 @@ def test_select_template_declines_legacy_rules_requiring_disc_count() -> None:
     assert naming.select_template(layout, {}) is None
     assert naming.select_template(layout, {"multi_disc": True}) == "Disc {discnumber}/{title}"
     assert naming.select_template(layout, {"multi_disc": False}) == "Tracks/{title}"
+
+
+@pytest.mark.parametrize(
+    ("template", "expected"),
+    [
+        ("{composer} - {title}", True),
+        ("{composer!s:>8}", True),
+        ("{title:{composer}}", True),
+        ("composer - {title}", False),
+        ("{{composer}} {title}", False),
+        ("{composer_id}/{title}", False),
+    ],
+)
+def test_uses_field(template: str, expected: bool) -> None:
+    assert uses_field(template, "composer") is expected

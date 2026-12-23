@@ -456,7 +456,10 @@ class TrackJob:
     planned_quality: Quality | None = None
     playlist: PlaylistContext | None = None
     cover_id: str | None = None
+
+    # Set only when a path template uses them; tags read them from the resolver.
     credits: Credits | None = None
+
     source: ItemRef | None = None
     warnings: tuple[str, ...] = ()
 

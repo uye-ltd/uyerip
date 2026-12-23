@@ -55,6 +55,7 @@ from uyerip.services.local import LocalLibrary
 from uyerip.services.models import (
     Album,
     AlbumType,
+    Credits,
     ItemKind,
     ItemRef,
     Lyrics,
@@ -65,7 +66,7 @@ from uyerip.services.models import (
     RunReport,
     StreamInfo,
 )
-from uyerip.services.naming import LayoutOptions, LayoutRule, SinglesNumbering
+from uyerip.services.naming import LayoutOptions, LayoutRule, NamingOptions, SinglesNumbering
 from uyerip.services.numbering import FileIdentity
 from uyerip.utils import log
 
@@ -490,6 +491,105 @@ async def test_lyrics_and_credits_turned_off(harness: Harness, options: Download
     assert not any(
         key.startswith(("get_lyrics", "get_album_credits")) for key in harness.catalog.calls
     )
+
+
+def credits_calls(harness: Harness) -> int:
+    return harness.catalog.calls["get_album_credits:10"]
+
+
+async def test_credits_are_embedded_with_one_request_per_album(
+    harness: Harness, options: DownloadOptions
+) -> None:
+    by_track = {"1": Credits(composers=("Bach",)), "2": Credits(composers=("Anon",))}
+    harness.catalog.credits["10"] = by_track
+
+    await run(harness, options)
+
+    assert credits_calls(harness) == 1
+    for track_id, expected in by_track.items():
+        assert harness.tagger.written[track_id, ".flac"].credits == expected
+
+
+@pytest.mark.parametrize("dry_run", [False, True])
+async def test_downloaded_tracks_need_no_credits(
+    harness: Harness, options: DownloadOptions, dry_run: bool
+) -> None:
+    await run(harness, options)
+    harness.catalog.calls.clear()
+
+    report = await run(harness, replace(options, dry_run=dry_run))
+
+    assert report.skipped == 2
+    assert not credits_calls(harness)
+
+
+async def test_dry_run_needs_no_credits(harness: Harness, options: DownloadOptions) -> None:
+    await run(harness, replace(options, dry_run=True))
+
+    assert not credits_calls(harness)
+
+
+@pytest.mark.parametrize("layout", [False, True], ids=["name", "layout"])
+async def test_composer_paths_use_one_request(
+    harness: Harness, options: DownloadOptions, tmp_path: Path, layout: bool
+) -> None:
+    harness.catalog.credits["10"] = {
+        "1": Credits(composers=("Bach",)),
+        "2": Credits(composers=("Anon",)),
+    }
+    template = "{composer} - {title}"
+    if layout:
+        options = replace(options, layout=LayoutOptions(enabled=True, track=template))
+    else:
+        options = replace(options, naming=NamingOptions(track_file=template))
+    directory = tmp_path if layout else tmp_path / ALBUM_DIR
+    expected = [directory / "Bach - Song 1.flac", directory / "Anon - Song 2.flac"]
+
+    planned = await run(harness, replace(options, dry_run=True))
+
+    assert [outcome.path for outcome in planned.outcomes] == expected
+    assert credits_calls(harness) == 1
+    harness.catalog.calls.clear()
+
+    report = await run(harness, options)
+
+    assert [outcome.path for outcome in report.outcomes] == expected
+    assert credits_calls(harness) == 1
+    assert harness.tagger.written["1", ".flac"].credits == Credits(composers=("Bach",))
+
+
+@pytest.mark.parametrize("track_file", ["{title}", "{composer} {title}"], ids=["lazy", "eager"])
+@pytest.mark.parametrize(
+    ("error", "warnings"),
+    [
+        (TidalApiError("credits service"), ("Credits not embedded: credits service",)),
+        (NotFoundError("no credits"), ()),
+    ],
+    ids=["api", "not-found"],
+)
+async def test_credits_failure_does_not_fail_the_track(
+    harness: Harness,
+    options: DownloadOptions,
+    track_file: str,
+    error: Exception,
+    warnings: tuple[str, ...],
+) -> None:
+    harness.catalog.errors["get_album_credits:10"] = error
+
+    report = await run(harness, replace(options, naming=NamingOptions(track_file=track_file)))
+
+    assert report.downloaded == 2
+    assert [outcome.warnings for outcome in report.outcomes] == [warnings, warnings]
+    assert credits_calls(harness) == 1
+
+
+async def test_credits_auth_error_aborts_the_run(
+    harness: Harness, options: DownloadOptions
+) -> None:
+    harness.catalog.errors["get_album_credits:10"] = AuthRequiredError("log in")
+
+    with pytest.raises(AuthRequiredError):
+        await run(harness, options)
 
 
 async def test_cover_failure_is_not_fatal(harness: Harness, options: DownloadOptions) -> None:

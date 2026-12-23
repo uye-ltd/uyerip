@@ -28,11 +28,12 @@ from uyerip.services.models import (
     PlaylistLayout,
     Quality,
 )
-from uyerip.services.naming import NamingOptions
+from uyerip.services.naming import LayoutOptions, LayoutRule, NamingOptions
 from uyerip.services.resolve import ResolvedItem, Resolver, dedupe_albums
 
 ROOT = Path("/music")
 ALBUM_DIR = ROOT / "Artist - 2020 - Album"
+COMPOSER = DownloadOptions(output_dir=ROOT, naming=NamingOptions(track_file="{composer} {title}"))
 
 
 @pytest.fixture
@@ -60,8 +61,15 @@ def paths(items: list[ResolvedItem]) -> list[Path]:
 async def test_album_jobs_with_credits(catalog: FakeCatalog) -> None:
     catalog.credits["10"] = {"1": Credits(composers=("Bach", "Anon"))}
 
-    [item] = await resolve(catalog, ItemRef(ItemKind.ALBUM, "10"))
+    resolver = Resolver(catalog, DownloadOptions(output_dir=ROOT))
 
+    [item] = [item async for item in resolver.resolve(ItemRef(ItemKind.ALBUM, "10"))]
+    assert "get_album_credits:10" not in catalog.calls
+    found = [await resolver.track_credits(job) for job in item.jobs]
+    resolver.close()
+
+    assert found == [(Credits(composers=("Bach", "Anon")), None), (None, None)]
+    assert catalog.calls["get_album_credits:10"] == 1
     assert (item.ref, item.title, item.failed) == (
         ItemRef(ItemKind.ALBUM, "10"),
         "Artist - Album",
@@ -70,11 +78,10 @@ async def test_album_jobs_with_credits(catalog: FakeCatalog) -> None:
     assert paths([item]) == [ALBUM_DIR / "01. Artist - Song 1", ALBUM_DIR / "02. Artist - Song 2"]
     first = item.jobs[0]
     assert (first.credits, first.cover_id, first.source) == (
-        Credits(composers=("Bach", "Anon")),
+        None,
         "cover-10",
         ItemRef(ItemKind.ALBUM, "10"),
     )
-    assert item.jobs[1].credits is None
 
 
 async def test_track_goes_to_album_folder_and_singles_to_root(catalog: FakeCatalog) -> None:
@@ -156,12 +163,91 @@ async def test_auth_errors_propagate(catalog: FakeCatalog) -> None:
 
 async def test_credits_off_or_failing(catalog: FakeCatalog) -> None:
     catalog.errors["get_album_credits:10"] = TidalApiError("no credits")
-    off = DownloadOptions(output_dir=ROOT, metadata=MetadataOptions(credits=False))
+    off = replace(COMPOSER, metadata=MetadataOptions(credits=False))
+    resolver = Resolver(catalog, COMPOSER)
+    disabled = Resolver(catalog, off)
+    ref = ItemRef(ItemKind.ALBUM, "10")
 
-    [failing] = await resolve(catalog, ItemRef(ItemKind.ALBUM, "10"))
-    await resolve(catalog, ItemRef(ItemKind.ALBUM, "10"), options=off)
+    [failing] = [item async for item in resolver.resolve(ref)]
+    [silent] = [item async for item in disabled.resolve(ref)]
 
     assert failing.jobs[0].credits is None
+    assert await resolver.track_credits(failing.jobs[0]) == (
+        None,
+        "Credits not embedded: no credits",
+    )
+    assert await disabled.track_credits(silent.jobs[0]) == (None, None)
+    assert catalog.calls["get_album_credits:10"] == 1
+    resolver.close()
+    disabled.close()
+
+
+async def test_missing_credits_give_no_warning(catalog: FakeCatalog) -> None:
+    catalog.errors["get_album_credits:10"] = NotFoundError("no credits")
+    resolver = Resolver(catalog, DownloadOptions(output_dir=ROOT))
+
+    [item] = [item async for item in resolver.resolve(ItemRef(ItemKind.ALBUM, "10"))]
+
+    assert await resolver.track_credits(item.jobs[0]) == (None, None)
+    resolver.close()
+
+
+@pytest.mark.parametrize(
+    "error", [AuthRequiredError("log in"), KeyError("oops")], ids=["fatal", "unexpected"]
+)
+async def test_other_credits_errors_propagate(catalog: FakeCatalog, error: Exception) -> None:
+    catalog.errors["get_album_credits:10"] = error
+    resolver = Resolver(catalog, DownloadOptions(output_dir=ROOT))
+    [item] = [item async for item in resolver.resolve(ItemRef(ItemKind.ALBUM, "10"))]
+
+    with pytest.raises(type(error)):
+        await resolver.track_credits(item.jobs[0])
+    resolver.close()
+
+
+@pytest.mark.parametrize(
+    "options",
+    [
+        DownloadOptions(output_dir=ROOT),
+        DownloadOptions(output_dir=ROOT, layout=LayoutOptions(enabled=True)),
+        # The naming template does not apply when a layout places the files.
+        replace(COMPOSER, layout=LayoutOptions(enabled=True)),
+        DownloadOptions(output_dir=ROOT, layout=LayoutOptions(track="{composer}")),
+    ],
+    ids=["default", "layout", "unused-name", "unused-layout"],
+)
+async def test_credits_are_not_fetched_for_paths_without_composer(
+    catalog: FakeCatalog, options: DownloadOptions
+) -> None:
+    _playlist(catalog)
+
+    for ref in (
+        ItemRef(ItemKind.TRACK, "1"),
+        ItemRef(ItemKind.ALBUM, "10"),
+        ItemRef(ItemKind.PLAYLIST, PLAYLIST_ID),
+    ):
+        await resolve(catalog, ref, options=options)
+
+    assert not [key for key in catalog.calls if key.startswith("get_album_credits")]
+
+
+@pytest.mark.parametrize(
+    "layout",
+    [
+        LayoutOptions(enabled=True, track="{composer}/{title}"),
+        LayoutOptions(enabled=True, rules=(LayoutRule("{composer}/{title}"),)),
+    ],
+    ids=["template", "rule"],
+)
+async def test_layout_with_composer_fetches_credits(
+    catalog: FakeCatalog, layout: LayoutOptions
+) -> None:
+    catalog.credits["10"] = {"1": Credits(composers=("Bach",))}
+    options = DownloadOptions(output_dir=ROOT, layout=layout)
+
+    [item] = await resolve(catalog, ItemRef(ItemKind.ALBUM, "10"), options=options)
+
+    assert paths([item])[0] == ROOT / "Bach" / "Song 1"
     assert catalog.calls["get_album_credits:10"] == 1
 
 
@@ -227,16 +313,17 @@ async def test_mix_places_tracks_in_folder(catalog: FakeCatalog) -> None:
 
 
 async def test_shared_album_cache_under_concurrency(catalog: FakeCatalog) -> None:
-    resolver = Resolver(catalog, DownloadOptions(output_dir=ROOT))
+    resolver = Resolver(catalog, COMPOSER)
 
     async def collect(ref: ItemRef) -> list[ResolvedItem]:
         return [item async for item in resolver.resolve(ref)]
 
-    await asyncio.gather(
+    [first, *_] = await asyncio.gather(
         collect(ItemRef(ItemKind.TRACK, "1")),
         collect(ItemRef(ItemKind.TRACK, "2")),
         collect(ItemRef(ItemKind.ALBUM, "10")),
     )
+    await resolver.track_credits(first[0].jobs[0])
     resolver.close()
 
     assert catalog.calls["get_album:10"] == 1
@@ -387,7 +474,8 @@ async def test_derived_names_fit_in_255_bytes(catalog: FakeCatalog) -> None:
 
 async def test_album_requests_start_together(catalog: FakeCatalog) -> None:
     catalog.gate = asyncio.Event()
-    task = asyncio.create_task(resolve(catalog, ItemRef(ItemKind.ALBUM, "10")))
+    ref = ItemRef(ItemKind.ALBUM, "10")
+    task = asyncio.create_task(resolve(catalog, ref, options=COMPOSER))
 
     for _ in range(5):
         await asyncio.sleep(0)
@@ -401,7 +489,8 @@ async def test_album_requests_start_together(catalog: FakeCatalog) -> None:
 async def test_playlist_requests_start_together(catalog: FakeCatalog) -> None:
     _playlist(catalog)
     catalog.gate = asyncio.Event()
-    task = asyncio.create_task(resolve(catalog, ItemRef(ItemKind.PLAYLIST, PLAYLIST_ID)))
+    ref = ItemRef(ItemKind.PLAYLIST, PLAYLIST_ID)
+    task = asyncio.create_task(resolve(catalog, ref, options=COMPOSER))
 
     for _ in range(20):
         await asyncio.sleep(0)

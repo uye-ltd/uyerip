@@ -198,6 +198,14 @@ def validate_template(template: str, allowed: frozenset[str]) -> str:
     return template
 
 
+def uses_field(template: str, field: str) -> bool:
+    """Whether a valid template reads a field, also inside a format spec."""
+    return any(
+        name == field or (spec is not None and uses_field(spec, field))
+        for _, name, spec, _ in Formatter().parse(template)
+    )
+
+
 def album_fields(album: Album, quality: Quality | None = None) -> dict[str, str | int]:
     """Template values for an album; bit depth and sample rate are known only for LOSSLESS.
 

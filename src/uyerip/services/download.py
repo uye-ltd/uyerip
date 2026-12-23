@@ -629,17 +629,7 @@ class _Run:
     async def _write_missing(
         self, job: TrackJob, stream: StreamInfo, targets: tuple[Target, ...], source: Path | None
     ) -> TrackOutcome:
-        flags = self._options.metadata
-        cover, warnings = await self._covers.embedded(job)
-        tags = TrackTags(
-            job,
-            stream,
-            cover=cover,
-            lyrics=await self._lyrics(job),
-            credits=job.credits if flags.credits else None,
-            replaygain=flags.replaygain,
-            exclude_tags=frozenset(flags.exclude_tags),
-        )
+        tags, warnings = await self._tags(job, stream)
         paths: list[Path] = []
         wrote = False
         failures: list[BaseException] = []
@@ -670,6 +660,25 @@ class _Run:
                 warnings=warnings,
             )
         return replace(await self._with_disk_quality(result), warnings=warnings)
+
+    async def _tags(self, job: TrackJob, stream: StreamInfo) -> tuple[TrackTags, tuple[str, ...]]:
+        """Fetch what the tags need and return them with the warnings."""
+        flags = self._options.metadata
+        cover, warnings = await self._covers.embedded(job)
+        lyrics = await self._lyrics(job)
+        credits_of_track, warning = await self._resolver.track_credits(job)
+        if warning is not None:
+            warnings += (warning,)
+        tags = TrackTags(
+            job,
+            stream,
+            cover=cover,
+            lyrics=lyrics,
+            credits=credits_of_track,
+            replaygain=flags.replaygain,
+            exclude_tags=frozenset(flags.exclude_tags),
+        )
+        return tags, warnings
 
     async def _process_target(
         self, target: Target, tags: TrackTags, source: Path | None

@@ -43,6 +43,7 @@ from uyerip.services.naming import (
     layout_source,
     resolve_collision,
     track_location,
+    uses_field,
 )
 from uyerip.services.ports import Catalog, SpotifyCatalog
 
@@ -114,6 +115,7 @@ class Resolver:
     """Turn references into track jobs; one instance serves one run.
 
     Full albums and credits are fetched once per album ID, and paths are unique across the run.
+    Jobs carry credits only when a path template uses them; others are read with `track_credits`.
     """
 
     def __init__(
@@ -127,6 +129,7 @@ class Resolver:
         self._matching = asyncio.Semaphore(MATCH_CONCURRENCY)
         self._options = options
         self._root = options.output_dir or Path()
+        self._credits_in_paths = options.metadata.credits and _uses_composer(options)
         self._albums: TaskCache[Album] = TaskCache()
         self._credits: TaskCache[Mapping[str, Credits]] = TaskCache()
         self._taken: set[str] = set()  # case-folded paths
@@ -137,6 +140,18 @@ class Resolver:
         """Cancel metadata requests that are still running."""
         self._albums.close()
         self._credits.close()
+
+    async def track_credits(self, job: TrackJob) -> tuple[Credits | None, str | None]:
+        """Return the credits of a job's track and a warning when they cannot be fetched."""
+        if not self._options.metadata.credits:
+            return None, None
+        try:
+            credits_by_track = await self._credits_of(job.album.id)
+        except NotFoundError:
+            return None, None
+        except ITEM_ERRORS as error:
+            return None, f"Credits not embedded: {error}"
+        return credits_by_track.get(job.track.id), None
 
     async def resolve_all(self, refs: Iterable[ItemRef]) -> AsyncIterator[ResolvedItem]:
         """Resolve references in order, yielding each item as soon as it is ready."""
@@ -310,7 +325,7 @@ class Resolver:
 
     async def _track(self, track: Track, source: ItemRef) -> ResolvedItem:
         album = await self._album_of(track.album.id)
-        credits_by_track = await self._credits_of(album.id)
+        credits_by_track = await self._path_credits(album.id)
         placed = self._try_place(track, album, source, credits_by_track.get(track.id))
         if isinstance(placed, TrackOutcome):
             return ResolvedItem(track.ref, track.title, failed=(placed,))
@@ -321,7 +336,7 @@ class Resolver:
             async with asyncio.TaskGroup() as group:
                 album_task = group.create_task(self._album_of(album_id))
                 tracks_task = group.create_task(self._catalog.get_album_tracks(album_id))
-                credits_task = group.create_task(self._credits_of(album_id))
+                credits_task = group.create_task(self._path_credits(album_id))
         except BaseExceptionGroup as errors:
             raise first_error(errors) from None
         album, tracks, credits_by_track = (
@@ -370,7 +385,7 @@ class Resolver:
         )
         fetched_albums, fetched_credits = await asyncio.gather(
             gather_all(map(self._album_or_error, album_ids)),
-            gather_all(map(self._credits_of, album_ids)),
+            gather_all(map(self._path_credits, album_ids)),
         )
         albums = dict(zip(album_ids, fetched_albums, strict=True))
         credits_of = dict(zip(album_ids, fetched_credits, strict=True))
@@ -422,15 +437,17 @@ class Resolver:
     async def _album_of(self, album_id: str) -> Album:
         return await self._albums.get(album_id, lambda: self._catalog.get_album(album_id))
 
-    async def _credits_of(self, album_id: str) -> Mapping[str, Credits]:
-        if not self._options.metadata.credits:
+    async def _path_credits(self, album_id: str) -> Mapping[str, Credits]:
+        """Credits needed to place the tracks of an album; `track_credits` reports failures."""
+        if not self._credits_in_paths:
             return {}
         try:
-            return await self._credits.get(
-                album_id, lambda: self._catalog.get_album_credits(album_id)
-            )
+            return await self._credits_of(album_id)
         except ITEM_ERRORS:
             return {}
+
+    async def _credits_of(self, album_id: str) -> Mapping[str, Credits]:
+        return await self._credits.get(album_id, lambda: self._catalog.get_album_credits(album_id))
 
     def _try_place(
         self,
@@ -531,6 +548,16 @@ class Resolver:
                 self._scheduled.add(key)
                 fresh.append(job)
         return tuple(fresh)
+
+
+def _uses_composer(options: DownloadOptions) -> bool:
+    """Whether a template that places tracks reads `{composer}`."""
+    layout = options.layout
+    if layout.enabled:
+        templates = [layout.track or "", *(rule.track for rule in layout.rules)]
+    else:
+        templates = [options.naming.track_file]
+    return any(uses_field(template, "composer") for template in templates)
 
 
 async def _guarded(
