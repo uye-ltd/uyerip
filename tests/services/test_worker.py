@@ -205,3 +205,14 @@ async def test_source_error_stops_serving() -> None:
 
     with pytest.raises(OSError, match="source failed"):
         await serve(BrokenSource(), execute, Reports(), EventToken(), FakeClock())
+
+
+async def test_unexpected_error_is_logged_with_its_traceback(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    await serve(Source([Handle("bug")]), execute, Reports(), EventToken(), FakeClock())
+
+    [record] = [item for item in caplog.records if item.name == "uyerip.services.worker"]
+    assert record.exc_info
+    assert record.exc_info[0] is RuntimeError
+    assert getattr(record, "console", True) is True

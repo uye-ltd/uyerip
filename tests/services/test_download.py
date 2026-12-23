@@ -16,6 +16,7 @@ from tests.services.fakes import (
     make_track,
 )
 from uyerip.adapters import library_store
+from uyerip.services import download as download_module
 from uyerip.services.download import (
     PROGRESS_STEP_BYTES,
     conversion_target,
@@ -66,6 +67,7 @@ from uyerip.services.models import (
 )
 from uyerip.services.naming import LayoutOptions, LayoutRule, SinglesNumbering
 from uyerip.services.numbering import FileIdentity
+from uyerip.utils import log
 
 ALBUM_REF = ItemRef(ItemKind.ALBUM, "10")
 PLAYLIST_REF = ItemRef(ItemKind.PLAYLIST, PLAYLIST_ID)
@@ -210,6 +212,130 @@ async def test_asset_not_ready_everywhere_denies_playback_once(
 
     with pytest.raises(PlaybackDeniedError, match="import-desktop"):
         await run(harness, options)
+
+
+def _deny(harness: Harness, *track_ids: str) -> None:
+    for track_id in track_ids:
+        harness.streams.errors[track_id] = AssetNotReadyError("Asset is not ready for playback")
+
+
+def _many_tracks(harness: Harness, count: int) -> None:
+    album = make_album()
+    tracks = [make_track(str(number), album, number) for number in range(1, count + 1)]
+    harness.catalog.add_album(album, tracks)
+
+
+async def test_one_denied_track_does_not_stop_the_run(
+    harness: Harness, options: DownloadOptions
+) -> None:
+    _many_tracks(harness, 4)
+    _deny(harness, "3")
+
+    report = await run(harness, options)
+
+    assert by_ref(report) == {
+        "track:1": OutcomeStatus.DOWNLOADED,
+        "track:2": OutcomeStatus.DOWNLOADED,
+        "track:3": OutcomeStatus.FAILED,
+        "track:4": OutcomeStatus.DOWNLOADED,
+    }
+    assert report.outcomes[2].error_kind == "AssetNotReadyError"
+    assert "401 subStatus 4005" in (report.outcomes[2].reason or "")
+
+
+async def test_denied_first_track_with_the_rest_on_disk_returns_a_report(
+    harness: Harness, options: DownloadOptions
+) -> None:
+    harness.streams.allowed["1"] = set()
+    await run(harness, options)
+    del harness.streams.allowed["1"]
+    _deny(harness, "1")
+
+    report = await run(harness, replace(options, max_concurrent=1))
+
+    assert by_ref(report) == {"track:1": OutcomeStatus.FAILED, "track:2": OutcomeStatus.SKIPPED}
+
+
+async def test_local_conversion_proves_playback(harness: Harness, options: DownloadOptions) -> None:
+    harness.streams.allowed["1"] = set()
+    await run(harness, options)
+    del harness.streams.allowed["1"]
+    _deny(harness, "1")
+
+    report = await run(harness, replace(options, conversion=MP3_COPY))
+
+    assert by_ref(report) == {"track:1": OutcomeStatus.FAILED, "track:2": OutcomeStatus.DOWNLOADED}
+
+
+async def test_unproven_playback_stops_after_ten_denied_tracks(
+    harness: Harness, options: DownloadOptions
+) -> None:
+    _many_tracks(harness, 15)
+    _deny(harness, *(str(number) for number in range(1, 16)))
+
+    with pytest.raises(PlaybackDeniedError, match="import-desktop"):
+        await run(harness, replace(options, max_concurrent=1))
+
+    assert {track_id for track_id, _ in harness.streams.calls} == {
+        str(number) for number in range(1, 11)
+    }
+
+
+async def test_proven_playback_never_stops_the_run_for_denials(
+    harness: Harness, options: DownloadOptions
+) -> None:
+    _many_tracks(harness, 12)
+    _deny(harness, *(str(number) for number in range(2, 13)))
+
+    report = await run(harness, replace(options, max_concurrent=1))
+
+    assert (report.downloaded, report.failed) == (1, 11)
+
+
+async def test_cancelled_run_with_a_denied_track_returns_a_report(
+    harness: Harness, options: DownloadOptions
+) -> None:
+    _deny(harness, "1")
+    harness.fetcher.gate = asyncio.Event()
+
+    async def cancel_when_fetching() -> None:
+        await harness.fetcher.started.wait()
+        harness.cancel.cancel()
+
+    canceller = asyncio.create_task(cancel_when_fetching())
+    report = await run(harness, replace(options, max_concurrent=1))
+    await canceller
+
+    assert report.cancelled
+    assert by_ref(report) == {"track:1": OutcomeStatus.FAILED}
+
+
+async def test_unexpected_track_error_is_logged_to_the_file_only(
+    harness: Harness, options: DownloadOptions, caplog: pytest.LogCaptureFixture
+) -> None:
+    harness.tagger.errors["1"] = KeyError("oops")
+
+    await run(harness, options)
+
+    [record] = [item for item in caplog.records if item.name == "uyerip.services.download"]
+    assert record.exc_info
+    assert record.exc_info[0] is KeyError
+    assert getattr(record, "console", True) is False
+
+
+async def test_expected_track_error_is_not_logged(
+    harness: Harness, options: DownloadOptions, caplog: pytest.LogCaptureFixture
+) -> None:
+    harness.tagger.errors["1"] = NotFoundError("gone")
+
+    report = await run(harness, options)
+
+    assert by_ref(report)["track:1"] is OutcomeStatus.FAILED
+    assert not [item for item in caplog.records if item.name == "uyerip.services.download"]
+
+
+def test_file_only_marker_matches_the_logging_setup() -> None:
+    assert download_module.FILE_ONLY == log.FILE_ONLY
 
 
 async def test_asset_not_ready_on_a_non_streamable_track_fails_only_it(

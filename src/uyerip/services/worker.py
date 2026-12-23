@@ -1,3 +1,4 @@
+import logging
 from collections.abc import Awaitable, Callable
 from contextlib import suppress
 from dataclasses import dataclass
@@ -32,6 +33,8 @@ TRANSIENT_ERRORS: Final = (
 
 # Errors that retrying the same request cannot fix.
 REQUEST_ERRORS: Final = (InvalidInputError, NotFoundError, NotStreamableError)
+
+_logger = logging.getLogger(__name__)
 
 type Execute = Callable[[DownloadRequest], Awaitable[RunReport]]
 
@@ -91,7 +94,8 @@ async def _handle(
         await _nack(handle, stats, requeue=True)
         return
     # A job must never stop the worker; the transport dead-letters rejected jobs.
-    except Exception:  # noqa: BLE001
+    except Exception:
+        _logger.exception("Rejected a job after an unexpected error")
         await _nack(handle, stats, requeue=False)
         return
 

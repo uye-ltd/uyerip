@@ -1,10 +1,12 @@
 import asyncio
 import itertools
+import logging
 from collections.abc import AsyncIterator, Callable
 from contextlib import AsyncExitStack, asynccontextmanager
 from dataclasses import dataclass, replace
 from datetime import date
 from pathlib import Path
+from types import MappingProxyType
 from typing import Final
 
 from uyerip.services import numbering
@@ -86,7 +88,16 @@ PLAYBACK_DENIED: Final = (
     f"{LOGIN_HINT}, or log in with another client via "
     "UYERIP_TIDAL__CLIENT_ID and UYERIP_TIDAL__CLIENT_SECRET"
 )
+TRACK_DENIED: Final = "Tidal refused playback of this track (401 subStatus 4005 on every quality)"
+# Denied tracks after which a run that never proved playback stops.
+MAX_DENIED_TRACKS: Final = 10
+
 FATAL_ERRORS: Final = (AuthRequiredError, ToolMissingError, JournalError)
+
+# Must equal `uyerip.utils.log.FILE_ONLY`, which services cannot import.
+FILE_ONLY: Final = MappingProxyType({"console": False})
+
+_logger = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True, slots=True)
@@ -197,6 +208,8 @@ class _Run:
         self._local = LocalLibrary(ports.library, ports.transcoder, request.options, root)
         self._planning_lock = asyncio.Lock()
         self._path_locks: dict[Path, asyncio.Lock] = {}
+        self._playback_proven = False
+        self._denied = 0
         self.moves: dict[Path, Path] = {}
 
     def outcomes(self) -> tuple[TrackOutcome, ...]:
@@ -231,6 +244,8 @@ class _Run:
         except BaseExceptionGroup as errors:
             raise first_error(errors) from None
         await self._renumber()
+        if self._denied and not self._playback_proven:
+            raise PlaybackDeniedError(PLAYBACK_DENIED)
 
     async def _accept(
         self, item: ResolvedItem, group: asyncio.TaskGroup, numbered: list[tuple[int, TrackJob]]
@@ -293,12 +308,21 @@ class _Run:
                 outcome = await self._process(job)
             except FATAL_ERRORS:
                 raise
-            except Exception as error:  # noqa: BLE001
+            except Exception as error:
+                if not isinstance(error, (ServiceError, OSError)):
+                    _logger.error(
+                        "Unexpected error while processing a track",
+                        exc_info=error,
+                        extra=FILE_ONLY,
+                    )
                 outcome = failed_outcome(job.ref, job.track.title, error, job.source or job.ref)
         outcome = replace(outcome, warnings=job.warnings + outcome.warnings)
         self._finish(index, outcome)
 
     def _finish(self, index: int, outcome: TrackOutcome) -> None:
+        # Skipped and locally converted tracks are already on disk, so they were once playable.
+        if outcome.status is not OutcomeStatus.FAILED:
+            self._playback_proven = True
         self._outcomes[index] = outcome
         self._sink.emit(TrackFinished(self._request_id, outcome))
 
@@ -547,6 +571,7 @@ class _Run:
                 stream = await self._ports.streams.get_stream(job.track.id, Quality.LOSSLESS)
             except NotStreamableError as error:
                 raise NotStreamableError(f"FLAC unavailable: {error}") from error
+            self._playback_proven = True
             if stream.quality is not Quality.LOSSLESS or stream.extension != "flac":
                 raise NotStreamableError("FLAC unavailable: Tidal returned a different format")
             return stream
@@ -557,6 +582,7 @@ class _Run:
         for quality in qualities:
             try:
                 stream = await self._ports.streams.get_stream(job.track.id, quality)
+                self._playback_proven = True
                 if self._options.strict_quality and stream.quality is not quality:
                     raise NotStreamableError(f"Exact quality {quality.value} is unavailable")
                 return stream
@@ -564,8 +590,15 @@ class _Run:
                 all_not_ready = all_not_ready and isinstance(error, AssetNotReadyError)
                 reason = str(error) or reason
         if all_not_ready and job.track.streamable and not self._options.strict_quality:
-            raise PlaybackDeniedError(PLAYBACK_DENIED)
+            raise self._denial()
         raise NotStreamableError(reason)
+
+    def _denial(self) -> AssetNotReadyError:
+        """Count a denied track; raise instead when too many are denied and playback is unproven."""
+        self._denied += 1
+        if not self._playback_proven and self._denied >= MAX_DENIED_TRACKS:
+            raise PlaybackDeniedError(PLAYBACK_DENIED)
+        return AssetNotReadyError(TRACK_DENIED)
 
     async def _deliver(
         self,

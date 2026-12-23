@@ -237,8 +237,8 @@ uyerip config path                  # config file, .env, Tidal and Spotify sessi
 - HTTP 429 or slow runs: uyerip retries with backoff and honors `Retry-After`. Lower `UYERIP_DOWNLOADS__MAX_CONCURRENT` or `UYERIP_DOWNLOADS__REQUESTS_PER_MINUTE`.
 - Exit code 6 means ffmpeg is missing. Install it or set `UYERIP_CONVERSION__FFMPEG_PATH`.
 - Exit code 11 means Spotify is not configured or the login is missing or expired: set the app credentials or run `uyerip spotify login`.
-- Exit code 3 means some tracks failed. The report lists the reasons and the request ID for `uyerip retry`.
-- Exit code 9, "Asset is not ready for playback" (401 subStatus 4005): the session's OAuth client may not play streams. Sessions made with an older uyerip used a client Tidal no longer lets stream: run `uyerip auth login` again. Otherwise run `uyerip auth import-desktop`, or set `UYERIP_TIDAL__CLIENT_ID` and `UYERIP_TIDAL__CLIENT_SECRET` and run `uyerip auth login` again.
+- Exit code 3 means some tracks failed. The report lists the reasons and the request ID for `uyerip retry`. A track that Tidal refuses to play (401 subStatus 4005 on every quality) fails on its own when other tracks can be played.
+- Exit code 9, "Tidal refused playback" (401 subStatus 4005): no track could be played or was found on disk, so the session's OAuth client may not play streams. The run stops after 10 refused tracks. Sessions made with an older uyerip used a client Tidal no longer lets stream: run `uyerip auth login` again. Otherwise run `uyerip auth import-desktop`, or set `UYERIP_TIDAL__CLIENT_ID` and `UYERIP_TIDAL__CLIENT_SECRET` and run `uyerip auth login` again.
 - `uyerip --verbose ...` raises the log level; `uyerip config path` shows the log directory.
 
 ### Exit codes
