@@ -294,7 +294,7 @@ class _Run:
                     reason=SKIP_ALREADY_DOWNLOADED,
                     error_kind=None,
                 )
-        self._finish(index, outcome)
+        self._finish(index, await self._with_disk_quality(outcome))
 
     async def _track_at(self, path: Path, index: int, job: TrackJob) -> None:
         # Taken before a download slot. The suffix is ignored because it depends on the quality.
@@ -436,6 +436,7 @@ class _Run:
                 OutcomeStatus.SKIPPED if all(found for _, found in paths) else OutcomeStatus.PLANNED
             )
             result = self._outcome(job, status, tuple(target.path for target, _ in paths), planned)
+            result = await self._with_disk_quality(result)
             warnings = tuple(
                 [
                     f"Pending file recovery in {path}"
@@ -470,7 +471,18 @@ class _Run:
         paths = tuple(path for path in found if path is not None)
         if len(paths) != len(targets):
             return None
-        return self._outcome(job, OutcomeStatus.SKIPPED, paths, quality)
+        outcome = self._outcome(job, OutcomeStatus.SKIPPED, paths, quality)
+        return await self._with_disk_quality(outcome)
+
+    async def _with_disk_quality(self, outcome: TrackOutcome) -> TrackOutcome:
+        """Report a skipped track with the quality of its file, when it can be read."""
+        if outcome.status is not OutcomeStatus.SKIPPED or outcome.path is None:
+            return outcome
+        try:
+            identity = await self._local.identity(outcome.path)
+        except StorageError, OSError:
+            return outcome
+        return outcome if identity is None else replace(outcome, quality=identity.quality)
 
     async def _recover(self, directory: Path) -> None:
         try:
@@ -657,7 +669,7 @@ class _Run:
                 error_kind=error_kind(failures[0]),
                 warnings=warnings,
             )
-        return replace(result, warnings=warnings)
+        return replace(await self._with_disk_quality(result), warnings=warnings)
 
     async def _process_target(
         self, target: Target, tags: TrackTags, source: Path | None

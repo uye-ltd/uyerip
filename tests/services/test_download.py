@@ -975,6 +975,53 @@ async def test_dry_run_plans_flac_and_mp3_when_flac_is_required(
     assert outcome.extra_paths == (outcome.path.with_suffix(".mp3"),)
 
 
+@pytest.mark.parametrize("dry_run", [False, True])
+async def test_skipped_track_reports_the_quality_on_disk(
+    harness: Harness, options: DownloadOptions, dry_run: bool
+) -> None:
+    track = ItemRef(ItemKind.TRACK, "1")
+    await run(harness, replace(options, quality=Quality.LOW), track)
+
+    report = await run(harness, replace(options, quality=Quality.HIGH, dry_run=dry_run), track)
+
+    [result] = report.outcomes
+    assert (result.status, result.quality) == (OutcomeStatus.SKIPPED, Quality.LOW)
+
+
+async def test_locally_matched_track_reports_the_quality_on_disk(
+    harness: Harness, options: DownloadOptions
+) -> None:
+    options = replace(options, layout=LayoutOptions(enabled=True))
+    track = ItemRef(ItemKind.TRACK, "1")
+    await run(harness, replace(options, quality=Quality.LOW), track)
+    harness.catalog.errors["get_track:1"] = NotFoundError("gone")
+
+    report = await run(harness, replace(options, quality=Quality.HIGH), track)
+
+    [result] = report.outcomes
+    assert (result.status, result.quality) == (OutcomeStatus.SKIPPED, Quality.LOW)
+
+
+async def test_file_appearing_before_the_write_reports_its_quality(
+    harness: Harness, options: DownloadOptions, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    track = ItemRef(ItemKind.TRACK, "1")
+    first = await run(harness, replace(options, quality=Quality.LOW), track)
+    path = first.outcomes[0].path
+    assert path is not None
+    aside = path.rename(tmp_path / "aside")
+
+    async def restore(_track_id: str) -> None:
+        aside.rename(path)
+
+    monkeypatch.setattr(harness.catalog, "get_lyrics", restore)
+
+    report = await run(harness, replace(options, quality=Quality.HIGH), track)
+
+    [result] = report.outcomes
+    assert (result.status, result.quality) == (OutcomeStatus.SKIPPED, Quality.LOW)
+
+
 async def test_item_resolved_counts_failed_tracks(
     harness: Harness, options: DownloadOptions
 ) -> None:
