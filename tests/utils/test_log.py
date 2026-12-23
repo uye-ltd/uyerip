@@ -186,6 +186,25 @@ def test_file_only_records_reach_only_the_file(
     assert "shown" in log_text
 
 
+def test_console_traceback_omits_local_variables(
+    tmp_path: Path, clean_root_logger: logging.Logger, capsys: pytest.CaptureFixture[str]
+) -> None:
+    setup_logging(LogSettings(dir=tmp_path))
+
+    def fail(token: str) -> None:
+        raise RuntimeError("boom")
+
+    try:
+        # Joined at run time, so the source lines of the traceback do not hold the value.
+        fail("-".join(("local", "secret")))
+    except RuntimeError:
+        clean_root_logger.exception("failed")
+
+    err = capsys.readouterr().err
+    assert "Traceback" in err
+    assert "local-secret" not in err
+
+
 def test_failed_reconfiguration_keeps_previous_handlers(
     tmp_path: Path, clean_root_logger: logging.Logger
 ) -> None:

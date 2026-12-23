@@ -1,4 +1,5 @@
 import asyncio
+import gc
 import json
 import os
 from collections.abc import AsyncIterator, Callable
@@ -27,6 +28,7 @@ from uyerip.services.models import (
     TidalSession,
     TrackOutcome,
 )
+from uyerip.utils.log import setup_logging
 
 FIXTURES = Path(__file__).resolve().parents[1] / "fixtures" / "tidal"
 NOW = datetime(2026, 12, 18, 12, 0, tzinfo=UTC)
@@ -275,6 +277,27 @@ async def test_execute_without_session_raises(tmp_path: Path) -> None:
 
         with pytest.raises(AuthRequiredError):
             await runtime.execute(request, Events(), EventCancelToken())
+
+
+async def test_server_errors_print_no_token_or_traceback(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(500, json={"status": 500, "userMessage": "Server error"})
+
+    settings = settings_in(tmp_path)
+    setup_logging(settings.log)
+    async with runtime_with(settings, handler) as runtime:
+        runtime.store.save(SESSION)
+        refs = [ItemRef(ItemKind.ALBUM, str(number)) for number in range(1, 7)]
+        report = await runtime.execute(runtime.new_request(refs), Events(), EventCancelToken())
+        await asyncio.sleep(0.05)
+        gc.collect()
+
+    assert report.failed == len(refs)
+    err = capsys.readouterr().err
+    assert SESSION.access_token not in err
+    assert "Traceback" not in err
 
 
 async def test_execute_records_request_before_network_and_redacts_messages(tmp_path: Path) -> None:

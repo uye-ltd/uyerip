@@ -97,7 +97,10 @@ def setup_logging(config: LogSettings | None = None, *, console: bool = True) ->
     ]
     console_processors: list[structlog.types.Processor] = [
         structlog.stdlib.ProcessorFormatter.remove_processors_meta,
-        structlog.dev.ConsoleRenderer(),
+        # Local variables can hold tokens.
+        structlog.dev.ConsoleRenderer(
+            exception_formatter=structlog.dev.RichTracebackFormatter(show_locals=False)
+        ),
     ]
 
     file_formatter = structlog.stdlib.ProcessorFormatter(

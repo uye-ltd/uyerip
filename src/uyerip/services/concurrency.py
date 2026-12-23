@@ -47,13 +47,14 @@ class TaskCache[T]:
         task = self._tasks.pop(key, None)
         if task is None:
             task = asyncio.create_task(factory())
-            if self._max_done is not None:
-                task.add_done_callback(lambda _: self._evict())
+            task.add_done_callback(self._finished)
         self._tasks[key] = task  # most recently used last
         self._evict()
 
-        # Shielded so that one cancelled caller does not cancel the shared task.
-        return await asyncio.shield(task)
+        # Unlike a direct await, `wait` does not cancel the shared task with its caller, and unlike
+        # `shield`, it does not log the task's later failure.
+        await asyncio.wait({task})
+        return task.result()
 
     def discard_failed(self, key: str) -> None:
         """Allow a later request to retry a completed failure."""
@@ -61,14 +62,18 @@ class TaskCache[T]:
         if task is not None and task.done() and (task.cancelled() or task.exception() is not None):
             del self._tasks[key]
 
+    def _finished(self, task: asyncio.Task[T]) -> None:
+        # Retrieved here because every caller may have been cancelled.
+        if not task.cancelled():
+            task.exception()
+        self._evict()
+
     def _evict(self) -> None:
         if self._max_done is None:
             return
         done = [key for key, task in self._tasks.items() if task.done()]
         for key in done[: max(0, len(done) - self._max_done)]:
-            task = self._tasks.pop(key)
-            if not task.cancelled():
-                task.exception()  # mark as retrieved so eviction never logs a warning
+            del self._tasks[key]
 
     def close(self) -> None:
         """Cancel tasks that are still running."""

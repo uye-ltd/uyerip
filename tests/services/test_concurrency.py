@@ -1,4 +1,5 @@
 import asyncio
+import gc
 import inspect
 from collections.abc import Callable, Coroutine
 from typing import Any
@@ -73,6 +74,31 @@ async def test_until_cancelled_reports_work_cancelled_elsewhere() -> None:
 
     with pytest.raises(RunCancelledError):
         await until_cancelled(cancel_self(), EventToken())
+
+
+async def test_task_cache_logs_nothing_when_a_cancelled_callers_task_fails(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    cache: TaskCache[int] = TaskCache()
+    release = asyncio.Event()
+
+    async def fail_later() -> int:
+        await release.wait()
+        raise NotFoundError("gone")
+
+    caller = asyncio.create_task(cache.get("key", fail_later))
+    await asyncio.sleep(0)
+    caller.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await caller
+
+    release.set()
+    for _ in range(3):
+        await asyncio.sleep(0)
+    del cache, caller
+    gc.collect()
+
+    assert not [record for record in caplog.records if record.name == "asyncio"]
 
 
 async def test_task_cache_shares_one_task() -> None:

@@ -18,7 +18,8 @@
 ## Logging
 
 - `setup_logging()` configures structlog bridged through stdlib via `ProcessorFormatter`: a stderr handler (`ConsoleRenderer`, or JSON with `UYERIP_LOG__FORMAT=json`) and a rotating JSON file handler in the configured or platform user log directory. The stderr handler looks up `sys.stderr` on each write, so records follow Rich's redirection while progress bars are live. Without arguments it uses `LogSettings` defaults and never reads the environment.
-- First-party code logs through `get_logger()` from `uyerip.utils.log`, so early logs go to stderr; third-party stdlib loggers share the same handler chain. Use a constant message and pass values as keyword fields. Do not call `structlog.configure()` or `logging.basicConfig()` elsewhere.
+- Console tracebacks omit local variables, which can hold tokens.
+- First-party code logs through `get_logger()` from `uyerip.utils.log` (`services` use stdlib `logging`), so early logs go to stderr; third-party stdlib loggers share the same handler chain. Use a constant message and pass values as keyword fields. Do not call `structlog.configure()` or `logging.basicConfig()` elsewhere.
 - The `httpx` and `httpcore` loggers stay at `WARNING`, also under `--verbose`, because they log full request URLs, including signed audio URLs.
 - `setup_logging(console=False)` installs a marked `NullHandler` instead of the stderr handler so `logging.lastResort` stays silent. Records logged with `extra=FILE_ONLY` skip the console handler and still reach the file handler; use it for errors the CLI prints itself.
 - Calling `setup_logging()` again replaces only its own handlers; if creating a handler fails, the previous configuration stays.
