@@ -31,7 +31,7 @@ import-linter checks the layers (exhaustively per package), the third-party pack
 1. `main()` loads `Settings` and configures logging from `settings.log`. Invalid configuration or an unusable log directory is printed to stderr without a traceback and exits with code 2. It then configures the console from `settings.console`.
 2. The root callback in `cli/app.py` stores an `AppContext` (settings, console, output format, runtime factory) in `ctx.obj`. Commands read it with `get_app_context(ctx)`.
 3. A command resolves its input (arguments, `-i FILE`, piped stdin) and builds the options with `resolve_options(settings, overrides)`. Input errors end here with exit code 2.
-4. `run_command()` opens `build_runtime(settings)` inside `asyncio.run` and calls the command's `work(runtime, cancel)`. The runtime wires adapters into the use case and records real download attempts in a request journal. Ctrl-C sets the cancel token.
+4. `run_command()` opens `build_runtime(settings)` inside `asyncio.run` and calls the command's `work(runtime, cancel)`. The runtime wires adapters into the use case and records real download attempts in a request journal. Ctrl-C cancels the task; with `graceful=True` (`download`, `retry`), the first Ctrl-C sets the cancel token and the second cancels the task.
 5. The use case returns a result or raises a `ServiceError` subclass for an expected failure.
 6. The command renders the result with `render_output()` or `render_run()`: JSON on stdout for `--output-format json`, Rich text otherwise. Progress bars and prompts go to stderr.
 7. For downloads, `require_complete(report)` then turns failed tracks into exit code 3 and a cancelled run into 130.

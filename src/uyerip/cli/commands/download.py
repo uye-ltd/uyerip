@@ -101,7 +101,7 @@ def download(  # noqa: PLR0913 - one parameter per command-line option
             lambda sink: runtime.execute(request, sink, cancel),
         )
 
-    report = run_command(app_context, work)
+    report = run_command(app_context, work, graceful=True)
 
     render_run(app_context, report)
     require_complete(report)

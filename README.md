@@ -138,7 +138,7 @@ References are Tidal URLs (`tidal.com/browse/...`, `listen.tidal.com/...`, a tra
 
 Defaults come from the settings (see [Configuration](#configuration)). Options override them for one run. The final table or JSON report (`-f json`) lists each reported output path and any warnings or failure reasons.
 
-Press Ctrl-C once to stop gracefully: running tracks are cancelled, temporary files removed, and the partial report printed (exit code 130). A second Ctrl-C cancels at once.
+During `download` and `retry`, press Ctrl-C once to stop gracefully: running tracks are cancelled, temporary files removed, and the partial report printed (exit code 130). A second Ctrl-C cancels at once. Other commands stop on the first Ctrl-C with the same exit code.
 
 #### Spotify links
 

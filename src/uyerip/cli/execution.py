@@ -11,19 +11,19 @@ from uyerip.services.ports import CancelToken
 type Work[T] = Callable[[Runtime, CancelToken], Awaitable[T]]
 
 
-def run_command[T](app_context: AppContext, work: Work[T]) -> T:
+def run_command[T](app_context: AppContext, work: Work[T], *, graceful: bool = False) -> T:
     """Run `work` with a runtime inside the event loop and map Ctrl-C to `RunCancelledError`.
 
-    The first SIGINT sets the cancel token so the run stops gracefully; the second cancels
-    the task at once.
+    SIGINT cancels the task at once. With `graceful`, the first SIGINT sets the cancel token
+    so the run stops gracefully, and the second cancels the task.
     """
     try:
-        return asyncio.run(_run(app_context, work))
+        return asyncio.run(_run(app_context, work, graceful=graceful))
     except KeyboardInterrupt:
         raise RunCancelledError("Cancelled") from None
 
 
-async def _run[T](app_context: AppContext, work: Work[T]) -> T:
+async def _run[T](app_context: AppContext, work: Work[T], *, graceful: bool) -> T:
     cancel = EventCancelToken()
     task = asyncio.current_task()
     presses = 0
@@ -31,7 +31,7 @@ async def _run[T](app_context: AppContext, work: Work[T]) -> T:
     def on_interrupt() -> None:
         nonlocal presses
         presses += 1
-        if presses == 1 or task is None:
+        if task is None or (graceful and presses == 1):
             cancel.cancel()
         else:
             task.cancel()

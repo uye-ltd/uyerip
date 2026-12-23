@@ -12,7 +12,7 @@
 ## Calling the runtime
 
 - A command builds its arguments (references with `collect_refs`, options with `OptionOverrides` and `resolve_options`) before any I/O, so input errors exit with code 2 without opening a runtime.
-- `run_command(app_context, work)` runs `async def work(runtime, cancel)` in `asyncio.run` inside `app_context.runtime_factory(settings)` (an async context manager). The first SIGINT sets the `CancelToken`; the second cancels the task. Both end as `RunCancelledError` (130): a cancelled `RunReport` goes through `require_complete`, a task cancellation raises directly. Without signal support `KeyboardInterrupt` maps to the same error.
+- `run_command(app_context, work)` runs `async def work(runtime, cancel)` in `asyncio.run` inside `app_context.runtime_factory(settings)` (an async context manager). The first SIGINT cancels the task. With `graceful=True` (only `download` and `retry`), the first SIGINT sets the `CancelToken` and the second cancels the task. Both end as `RunCancelledError` (130): a cancelled `RunReport` goes through `require_complete`, a task cancellation raises directly. Without signal support `KeyboardInterrupt` maps to the same error.
 - `run_with_progress` binds `request_id` with `structlog.contextvars` and passes a `RichProgressSink` to the run. The bars draw on a stderr console and only for text output on a non-quiet terminal; JSON output and pipes never get them.
 - `download` and `retry` print the report (table, or JSON on stdout) first, then call `require_complete(report)`: failed tracks exit 3, a cancelled run exits 130.
 - `auth status` and `spotify status` always exit 0 and show the state; use `-f json` in scripts.
