@@ -1,7 +1,7 @@
 # PROJECT ----------------------------------------------------------------------
 [project]
 name = "uyerip"
-version = "0.3.0"
+version = "0.3.1"
 description = "Download music from Tidal"
 authors = [
     { name = "Igor Lashkov", email = "rwrotson@yandex.ru" },

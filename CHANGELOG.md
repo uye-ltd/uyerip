@@ -2,6 +2,19 @@
 
 All notable changes to this project will be documented in this file.
 
+## v0.3.1 (2026-12-23)
+
+### Fix
+
+- **download**: report the quality on disk for skipped tracks
+- **cli**: stop commands on the first Ctrl-C
+- **download**: fail only the denied track and log unexpected errors
+- **log**: keep tokens and expected failures out of console tracebacks
+
+### Perf
+
+- **download**: request credits only when they are needed
+
 ## v0.3.0 (2026-12-22)
 
 ### Feat
